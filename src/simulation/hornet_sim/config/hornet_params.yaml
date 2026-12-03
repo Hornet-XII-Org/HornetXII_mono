@@ -1,0 +1,45 @@
+# Non-CAD numbers for the Hornet sim. hornet.urdf.xacro reads this file.
+# PLACEHOLDERS until mech / elect give real values.
+
+# The DAVE world's buoyancy plugin uses 1025 (sea water); the SAUVC pool is
+# fresh (~1000). Buoyant force = box volume x 1025 x g until the world is fixed.
+world_water_density: 1025.0
+
+# Buoyancy stand-in. NOT the robot's shape: only its volume and centre matter.
+# Robot total mass = 9.38 kg (base_link 9.14 + sensor links 0.24).
+# Calibrated in the sim (2026-12-03 float test), not from first principles:
+#   neutral at box z ~= 0.0629 (9.34 L); each +1 mm of z adds ~+1.5 N up.
+#   z = 0.0642 -> ~+1.9 N net up, rises at ~0.23 m/s, floats level at the surface.
+# Hand maths (9.38 kg / 1025) predicts neutral at 9.15 L; the sim needs ~0.19 L
+# more. Cause not yet known. Replace with mech's real volume and re-test.
+# Centre is placed above the centre of mass (z = 0.0078) so the robot self-rights.
+buoyancy_box:
+  size: {x: 0.45, y: 0.33, z: 0.0642}
+  xyz:  {x: 0.0, y: 0.0, z: 0.05}
+
+# Quadratic drag (N per (m/s)^2 and N.m per (rad/s)^2). Copied from BlueROV, a
+# similar-size vehicle; tune later.
+drag:
+  xUabsU: -33.732
+  yVabsV: -54.16
+  zWabsW: -73.225
+  kPabsP: -3.992
+  mQabsQ: -3.992
+  nRabsR: -3.992
+
+# Thrusters: Blue Robotics T200, numbering from the team's top-view picture.
+# xyz: thruster centre in base_link (m), estimated from the CAD mesh (+-1 cm).
+# dir: direction of the force ON THE ROBOT for a POSITIVE command (unit vector).
+# PENDING MECH CONFIRMATION (measure from Coordinate System1 to thruster centres).
+thruster_limits:
+  max_n: 44.0      # 4.48 kgf fwd @14 V, interpolated from the 12 V / 16 V spec
+  min_n: -34.0     # 3.51 kgf rev @14 V (reverse is weaker)
+thrusters:
+  t1: {xyz: [ 0.249, -0.127, -0.010], dir: [ 0.7071,  0.7071,  0.0]}  # front-right, horizontal
+  t2: {xyz: [ 0.249,  0.125, -0.012], dir: [ 0.7071, -0.7071,  0.0]}  # front-left,  horizontal
+  t3: {xyz: [-0.251, -0.128, -0.012], dir: [-0.7071,  0.7071,  0.0]}  # rear-right,  horizontal
+  t4: {xyz: [-0.251,  0.125, -0.010], dir: [-0.7071, -0.7071,  0.0]}  # rear-left,   horizontal
+  t5: {xyz: [ 0.148, -0.161,  0.138], dir: [ 0.0,     0.0,    -1.0]}  # front-right, vertical
+  t6: {xyz: [ 0.153,  0.158,  0.138], dir: [ 0.0,     0.0,    -1.0]}  # front-left,  vertical
+  t7: {xyz: [-0.155, -0.161,  0.138], dir: [ 0.0,     0.0,    -1.0]}  # rear-right,  vertical
+  t8: {xyz: [-0.150,  0.158,  0.138], dir: [ 0.0,     0.0,    -1.0]}  # rear-left,   vertical

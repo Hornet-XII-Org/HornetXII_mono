@@ -1,0 +1,312 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com) 
+     Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
+     For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
+<robot
+  name="assembly_software_test">
+  <link
+    name="base_link">
+    <inertial>
+      <origin
+        xyz="-0.0012843 0.00010017 0.007809"
+        rpy="0 0 0" />
+      <mass
+        value="9.1416" />
+      <inertia
+        ixx="0.034633"
+        ixy="2.4294E-05"
+        ixz="-0.00067771"
+        iyy="0.062431"
+        iyz="4.2379E-05"
+        izz="0.077871" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://assembly_software_test/meshes/base_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.86667 0.9098 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://assembly_software_test/meshes/base_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link
+    name="front_camera_left">
+    <inertial>
+      <origin
+        xyz="-0.01406305113484 0.0600000000000008 2.77555756156289E-17"
+        rpy="0 0 0" />
+      <mass
+        value="0.0838824068575556" />
+      <inertia
+        ixx="2.86376341775478E-05"
+        ixy="1.28596653805043E-19"
+        ixz="-1.69406589450816E-21"
+        iyy="5.36404305490114E-06"
+        iyz="9.62657399326935E-20"
+        izz="3.09438839929139E-05" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://assembly_software_test/meshes/front_camera_left.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 0.650980392156863 0.631372549019608 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://assembly_software_test/meshes/front_camera_left.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="front_camera_left_joint"
+    type="fixed">
+    <origin
+      xyz="0.13902 -0.066112 0.059052"
+      rpy="0 0.5236 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="front_camera_left" />
+    <axis
+      xyz="0 0 0" />
+  </joint>
+  <link
+    name="front_camera_right">
+    <inertial>
+      <origin
+        xyz="-0.0140630511348393 -0.0599999999999992 4.71844785465692E-16"
+        rpy="0 0 0" />
+      <mass
+        value="0.0838824068575556" />
+      <inertia
+        ixx="2.86376341775478E-05"
+        ixy="1.31429418233784E-19"
+        ixz="-3.38813178901674E-21"
+        iyy="5.36404305490114E-06"
+        iyz="8.61362355798992E-20"
+        izz="3.09438839929139E-05" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://assembly_software_test/meshes/front_camera_right.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 0.650980392156863 0.631372549019608 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://assembly_software_test/meshes/front_camera_right.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="front_camera_right_joint"
+    type="fixed">
+    <origin
+      xyz="0.13902 0.053888 0.059052"
+      rpy="0 0.5236 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="front_camera_right" />
+    <axis
+      xyz="0 0 0" />
+  </joint>
+  <link
+    name="bottom_camera">
+    <inertial>
+      <origin
+        xyz="-0.0123312700587202 9.29811783123569E-16 6.69169580858053E-16"
+        rpy="0 0 0" />
+      <mass
+        value="0.0472696573001124" />
+      <inertia
+        ixx="4.94641399156566E-06"
+        ixy="-4.91613311983224E-21"
+        ixz="-2.14915338275404E-24"
+        iyy="3.85479130530025E-06"
+        iyz="-1.90357125237305E-21"
+        izz="3.85479130530025E-06" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://assembly_software_test/meshes/bottom_camera.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 0.650980392156863 0.631372549019608 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://assembly_software_test/meshes/bottom_camera.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="bottom_camera_joint"
+    type="fixed">
+    <origin
+      xyz="0.0019501 0.042688 0.012966"
+      rpy="0 1.5708 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="bottom_camera" />
+    <axis
+      xyz="0 0 0" />
+  </joint>
+  <link
+    name="imu_link">
+    <inertial>
+      <origin
+        xyz="6.62447527388643E-16 8.82974249272195E-16 0"
+        rpy="0 0 0" />
+      <mass
+        value="0.000818909555318653" />
+      <inertia
+        ixx="6.78954940353799E-09"
+        ixy="-1.19894235819104E-24"
+        ixz="-8.20849753381605E-24"
+        iyy="6.78954940353799E-09"
+        iyz="6.88877853196853E-24"
+        izz="1.34426138811895E-08" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://assembly_software_test/meshes/imu_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 0.650980392156863 0.631372549019608 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://assembly_software_test/meshes/imu_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="imu_link_joint"
+    type="fixed">
+    <origin
+      xyz="0.00055014 -0.0063117 0.013466"
+      rpy="0 0 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="imu_link" />
+    <axis
+      xyz="0 0 0" />
+  </joint>
+  <link
+    name="pressure_sensor">
+    <inertial>
+      <origin
+        xyz="0.0104390934844199 8.87311057962137E-16 -2.77555756156289E-17"
+        rpy="0 0 0" />
+      <mass
+        value="0.0229004825687101" />
+      <inertia
+        ixx="4.76960935992856E-07"
+        ixy="7.36533127502006E-24"
+        ixz="1.28229263238932E-21"
+        iyy="1.82780037339299E-06"
+        iyz="-1.06224207818609E-23"
+        izz="1.82780037339299E-06" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://assembly_software_test/meshes/pressure_sensor.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 0.650980392156863 0.631372549019608 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://assembly_software_test/meshes/pressure_sensor.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="pressure_sensor_joint"
+    type="fixed">
+    <origin
+      xyz="-0.16695 -0.0063117 0.087866"
+      rpy="0 0 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="pressure_sensor" />
+    <axis
+      xyz="0 0 0" />
+  </joint>
+</robot>

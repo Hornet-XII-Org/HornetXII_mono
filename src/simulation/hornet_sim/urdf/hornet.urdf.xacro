@@ -1,0 +1,127 @@
+<?xml version="1.0"?>
+<!-- Our wrapper around mech's export. Never edit assembly_software_test; add things here. -->
+<robot name="hornet" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="static" default="true"/>
+  <xacro:property name="p" value="${xacro.load_yaml('$(find hornet_sim)/config/hornet_params.yaml')}"/>
+
+  <!-- 1. Mech's robot: links, meshes, mass and inertia, sensor frames. -->
+  <xacro:include filename="$(find assembly_software_test)/urdf/assembly_software_test.urdf"/>
+
+  <!-- Keep sensor links as separate frames in Gazebo (otherwise fixed joints get merged away). -->
+  <xacro:macro name="keep_fixed" params="joint">
+    <gazebo reference="${joint}">
+      <preserveFixedJoint>true</preserveFixedJoint>
+    </gazebo>
+  </xacro:macro>
+  <xacro:keep_fixed joint="front_camera_left_joint"/>
+  <xacro:keep_fixed joint="front_camera_right_joint"/>
+  <xacro:keep_fixed joint="bottom_camera_joint"/>
+  <xacro:keep_fixed joint="imu_link_joint"/>
+  <xacro:keep_fixed joint="pressure_sensor_joint"/>
+
+  <!-- 2. Buoyancy volume. A box on its own link, fixed to base_link. Gazebo merges it
+       into base_link (no preserveFixedJoint here), so base_link gets this box as its
+       collision; the world's buoyancy plugin turns its volume into upward force. -->
+  <xacro:property name="b" value="${p['buoyancy_box']}"/>
+  <link name="buoyancy_volume">
+    <inertial>
+      <mass value="0.001"/>
+      <inertia ixx="1e-6" ixy="0" ixz="0" iyy="1e-6" iyz="0" izz="1e-6"/>
+    </inertial>
+    <collision>
+      <geometry>
+        <box size="${b['size']['x']} ${b['size']['y']} ${b['size']['z']}"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="buoyancy_volume_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="buoyancy_volume"/>
+    <origin xyz="${b['xyz']['x']} ${b['xyz']['y']} ${b['xyz']['z']}" rpy="0 0 0"/>
+  </joint>
+
+  <gazebo>
+    <static>$(arg static)</static>
+
+    <!-- 3. Water drag on the hull. -->
+    <xacro:property name="d" value="${p['drag']}"/>
+    <plugin filename="gz-sim-hydrodynamics-system" name="gz::sim::systems::Hydrodynamics">
+      <link_name>base_link</link_name>
+      <water_density>${p['world_water_density']}</water_density>
+      <xDotU>0</xDotU><yDotV>0</yDotV><zDotW>0</zDotW>
+      <kDotP>0</kDotP><mDotQ>0</mDotQ><nDotR>0</nDotR>
+      <xU>0</xU><yV>0</yV><zW>0</zW><kP>0</kP><mQ>0</mQ><nR>0</nR>
+      <xUabsU>${d['xUabsU']}</xUabsU>
+      <yVabsV>${d['yVabsV']}</yVabsV>
+      <zWabsW>${d['zWabsW']}</zWabsW>
+      <kPabsP>${d['kPabsP']}</kPabsP>
+      <mQabsQ>${d['mQabsQ']}</mQabsQ>
+      <nRabsR>${d['nRabsR']}</nRabsR>
+    </plugin>
+
+    <!-- 4. Ground-truth pose and velocity (sim only) -> /model/hornet/odometry -->
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>world</odom_frame>
+      <robot_base_frame>base_link</robot_base_frame>
+      <dimensions>3</dimensions>
+      <odom_publish_frequency>50</odom_publish_frequency>
+    </plugin>
+  </gazebo>
+
+  <!-- 5. Thrusters. Each one = a small link on a spinning (continuous) joint at the
+       thruster centre, rotated so the link's +Z points along the force direction.
+       The Thruster plugin pushes the robot along the joint axis (+Z of that link).
+       rpy: pitch = acos(dz) tips +Z towards the direction, yaw = atan2(dy, dx) turns it. -->
+  <xacro:property name="lim" value="${p['thruster_limits']}"/>
+  <xacro:macro name="thruster" params="n">
+    <xacro:property name="t" value="${p['thrusters']['t' + str(n)]}"/>
+    <link name="thruster${n}">
+      <inertial>
+        <mass value="0.002"/>
+        <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/>
+      </inertial>
+      <!-- Visual only (no collision, so no extra buoyancy): a disc for the propeller -->
+      <visual>
+        <geometry><cylinder radius="0.038" length="0.01"/></geometry>
+        <material name="thruster_orange"><color rgba="1 0.5 0 1"/></material>
+      </visual>
+      <!-- and a rod pointing the way the robot is pushed. -->
+      <visual>
+        <origin xyz="0 0 0.06" rpy="0 0 0"/>
+        <geometry><cylinder radius="0.006" length="0.12"/></geometry>
+        <material name="thruster_orange"><color rgba="1 0.5 0 1"/></material>
+      </visual>
+    </link>
+    <joint name="thruster${n}_joint" type="continuous">
+      <parent link="base_link"/>
+      <child link="thruster${n}"/>
+      <origin xyz="${t['xyz'][0]} ${t['xyz'][1]} ${t['xyz'][2]}"
+              rpy="0 ${acos(t['dir'][2])} ${atan2(t['dir'][1], t['dir'][0])}"/>
+      <axis xyz="0 0 1"/>
+    </joint>
+    <gazebo>
+      <!-- Command in newtons on /model/hornet/joint/thruster${n}_joint/cmd_thrust -->
+      <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+        <namespace>hornet</namespace>
+        <joint_name>thruster${n}_joint</joint_name>
+        <thrust_coefficient>0.02</thrust_coefficient>
+        <fluid_density>${p['world_water_density']}</fluid_density>
+        <propeller_diameter>0.076</propeller_diameter>
+        <velocity_control>true</velocity_control>
+        <use_angvel_cmd>false</use_angvel_cmd>
+        <max_thrust_cmd>${lim['max_n']}</max_thrust_cmd>
+        <min_thrust_cmd>${lim['min_n']}</min_thrust_cmd>
+      </plugin>
+    </gazebo>
+  </xacro:macro>
+  <xacro:thruster n="1"/>
+  <xacro:thruster n="2"/>
+  <xacro:thruster n="3"/>
+  <xacro:thruster n="4"/>
+  <xacro:thruster n="5"/>
+  <xacro:thruster n="6"/>
+  <xacro:thruster n="7"/>
+  <xacro:thruster n="8"/>
+
+  <!-- Next: IMU, depth sensor. -->
+</robot>
