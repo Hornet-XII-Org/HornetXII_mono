@@ -18,6 +18,15 @@
   <xacro:keep_fixed joint="bottom_camera_joint"/>
   <xacro:keep_fixed joint="imu_link_joint"/>
   <xacro:keep_fixed joint="pressure_sensor_joint"/>
+  <!-- Mech's thruster links: our thrusterN joints attach to them, so they must survive. -->
+  <xacro:keep_fixed joint="thr_fr_h_joint"/>
+  <xacro:keep_fixed joint="thr_fl_h_joint"/>
+  <xacro:keep_fixed joint="thr_rr_h_joint"/>
+  <xacro:keep_fixed joint="thr_rl_h_joint"/>
+  <xacro:keep_fixed joint="thr_fr_v_joint"/>
+  <xacro:keep_fixed joint="thr_fl_v_joint"/>
+  <xacro:keep_fixed joint="thr_rr_v_joint"/>
+  <xacro:keep_fixed joint="thr_rl_v_joint"/>
 
   <!-- 2. Buoyancy volume. A box on its own link, fixed to base_link. Gazebo merges it
        into base_link (no preserveFixedJoint here), so base_link gets this box as its
@@ -68,10 +77,11 @@
     </plugin>
   </gazebo>
 
-  <!-- 5. Thrusters. Each one = a small link on a spinning (continuous) joint at the
-       thruster centre, rotated so the link's +Z points along the force direction.
-       The Thruster plugin pushes the robot along the joint axis (+Z of that link).
-       rpy: pitch = acos(dz) tips +Z towards the direction, yaw = atan2(dy, dx) turns it. -->
+  <!-- 5. Thrusters. Each one = a tiny link on a spinning (continuous) joint, attached at
+       the origin of mech's CAD thruster frame (thr_*), which lies on the propeller axis.
+       The Thruster plugin pushes the robot along the joint axis: +X of the CAD frame times
+       'sign' from hornet_params.yaml. Mass is negligible: mech's thr_* links already
+       carry the real thruster mass. -->
   <xacro:property name="lim" value="${p['thruster_limits']}"/>
   <xacro:macro name="thruster" params="n">
     <xacro:property name="t" value="${p['thrusters']['t' + str(n)]}"/>
@@ -80,24 +90,19 @@
         <mass value="0.002"/>
         <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/>
       </inertial>
-      <!-- Visual only (no collision, so no extra buoyancy): a disc for the propeller -->
+      <!-- Orange rod (visual only, no collision so no extra buoyancy) pointing the way
+           the ROBOT is pushed for a positive command. -->
       <visual>
-        <geometry><cylinder radius="0.038" length="0.01"/></geometry>
-        <material name="thruster_orange"><color rgba="1 0.5 0 1"/></material>
-      </visual>
-      <!-- and a rod pointing the way the robot is pushed. -->
-      <visual>
-        <origin xyz="0 0 0.06" rpy="0 0 0"/>
+        <origin xyz="${t['sign'] * 0.06} 0 0" rpy="0 ${pi / 2} 0"/>
         <geometry><cylinder radius="0.006" length="0.12"/></geometry>
         <material name="thruster_orange"><color rgba="1 0.5 0 1"/></material>
       </visual>
     </link>
     <joint name="thruster${n}_joint" type="continuous">
-      <parent link="base_link"/>
+      <parent link="${t['frame']}"/>
       <child link="thruster${n}"/>
-      <origin xyz="${t['xyz'][0]} ${t['xyz'][1]} ${t['xyz'][2]}"
-              rpy="0 ${acos(t['dir'][2])} ${atan2(t['dir'][1], t['dir'][0])}"/>
-      <axis xyz="0 0 1"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <axis xyz="${t['sign']} 0 0"/>
     </joint>
     <gazebo>
       <!-- Command in newtons on /model/hornet/joint/thruster${n}_joint/cmd_thrust -->
@@ -123,5 +128,46 @@
   <xacro:thruster n="7"/>
   <xacro:thruster n="8"/>
 
-  <!-- Next: IMU, depth sensor. -->
+  <!-- 6. IMU on mech's imu_link (mounted upright: x forward, y left, z up, like base_link,
+       so no axis flip is needed, unlike BlueROV). Gazebo -> /model/hornet/imu, bridged to
+       /sensors/imu with frame_id imu_link. Publishes raw accel + gyro; PNL's Madgwick filter
+       computes the orientation, the same as with the real IMU. No noise yet (placeholder). -->
+  <gazebo reference="imu_link">
+    <sensor name="imu_sensor" type="imu">
+      <always_on>1</always_on>
+      <update_rate>${p['imu']['rate_hz']}</update_rate>
+      <topic>/model/hornet/imu</topic>
+      <gz_frame_id>imu_link</gz_frame_id>
+      <!-- Noise from hornet_params.yaml, only when imu.noise_enabled is true. -->
+      <xacro:if value="${p['imu']['noise_enabled']}">
+        <xacro:property name="i" value="${p['imu']}"/>
+        <xacro:macro name="imu_noise" params="std bias bias_std">
+          <noise type="gaussian">
+            <mean>0</mean>
+            <stddev>${std}</stddev>
+            <bias_mean>${bias}</bias_mean>
+            <bias_stddev>${bias_std}</bias_stddev>
+          </noise>
+        </xacro:macro>
+        <imu>
+          <angular_velocity>
+            <x><xacro:imu_noise std="${i['gyro_noise_std']}" bias="${i['gyro_bias_mean']}" bias_std="${i['gyro_bias_std']}"/></x>
+            <y><xacro:imu_noise std="${i['gyro_noise_std']}" bias="${i['gyro_bias_mean']}" bias_std="${i['gyro_bias_std']}"/></y>
+            <z><xacro:imu_noise std="${i['gyro_noise_std']}" bias="${i['gyro_bias_mean']}" bias_std="${i['gyro_bias_std']}"/></z>
+          </angular_velocity>
+          <linear_acceleration>
+            <x><xacro:imu_noise std="${i['accel_noise_std']}" bias="${i['accel_bias_mean']}" bias_std="${i['accel_bias_std']}"/></x>
+            <y><xacro:imu_noise std="${i['accel_noise_std']}" bias="${i['accel_bias_mean']}" bias_std="${i['accel_bias_std']}"/></y>
+            <z><xacro:imu_noise std="${i['accel_noise_std']}" bias="${i['accel_bias_mean']}" bias_std="${i['accel_bias_std']}"/></z>
+          </linear_acceleration>
+        </imu>
+      </xacro:if>
+    </sensor>
+  </gazebo>
+  <gazebo>
+    <!-- Runs the IMU sensors. Loaded per robot: the DAVE world does not load it. -->
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+  </gazebo>
+
+  <!-- Next: depth sensor. -->
 </robot>

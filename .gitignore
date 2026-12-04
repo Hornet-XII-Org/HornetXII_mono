@@ -55,6 +55,6 @@ qtcreator-*
 # Catkin custom files
 CATKIN_IGNORE
 
-# Mech full-detail hull mesh (64 MB). The sim uses hornet_sim/meshes/base_link_visual.STL;
-# regenerate it with hornet_sim/meshes/decimate.py after a mech re-export.
-src/simulation/assembly_software_test/meshes/base_link.STL
+# Mech full-detail thruster meshes (7.4 MB each). The sim uses the 2 mm reduced copies in
+# hornet_sim/meshes/thr_*_visual.STL; regenerate with hornet_sim/meshes/decimate.py after a re-export.
+src/simulation/assembly_software_test/meshes/thr_*.STL

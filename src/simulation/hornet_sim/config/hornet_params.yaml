@@ -6,16 +6,19 @@
 world_water_density: 1025.0
 
 # Buoyancy stand-in. NOT the robot's shape: only its volume and centre matter.
-# Robot total mass = 9.38 kg (base_link 9.14 + sensor links 0.24).
-# Calibrated in the sim (2026-12-03 float test), not from first principles:
-#   neutral at box z ~= 0.0629 (9.34 L); each +1 mm of z adds ~+1.5 N up.
-#   z = 0.0642 -> ~+1.9 N net up, rises at ~0.23 m/s, floats level at the surface.
-# Hand maths (9.38 kg / 1025) predicts neutral at 9.15 L; the sim needs ~0.19 L
-# more. Cause not yet known. Replace with mech's real volume and re-test.
-# Centre is placed above the centre of mass (z = 0.0078) so the robot self-rights.
+# CAD total mass = 10.79 kg (mech export of 2026-12-04, thrusters are separate links);
+# combined CoM ~ (0.001, 0.001, 0.007) in base_link (= CAD CS_base_link).
+# Hand maths: neutral at 10.79 / 1025 = 10.53 L. The previous float test needed ~2%
+# more volume than hand maths (cause unknown), so size = 10.53 L + ~2% + ~0.2 L margin
+# -> ~+2 N up. Re-checked by the float test after each change (see commit notes).
+# Centre a few cm above the CoM so the robot self-rights.
 buoyancy_box:
-  size: {x: 0.45, y: 0.33, z: 0.0642}
+  size: {x: 0.45, y: 0.33, z: 0.0738}   # 10.96 L
   xyz:  {x: 0.0, y: 0.0, z: 0.05}
+
+# Real mass: mech estimates 20-25 kg for the built robot. NOT APPLIED YET: the CAD
+# masses above are used. When the robot is weighed, scale masses and re-tune the box.
+real_mass_kg: null
 
 # Quadratic drag (N per (m/s)^2 and N.m per (rad/s)^2). Copied from BlueROV, a
 # similar-size vehicle; tune later.
@@ -27,19 +30,36 @@ drag:
   mQabsQ: -3.992
   nRabsR: -3.992
 
-# Thrusters: Blue Robotics T200, numbering from the team's top-view picture.
-# xyz: thruster centre in base_link (m), estimated from the CAD mesh (+-1 cm).
-# dir: direction of the force ON THE ROBOT for a POSITIVE command (unit vector).
-# PENDING MECH CONFIRMATION (measure from Coordinate System1 to thruster centres).
+# Thrusters: Blue Robotics T200, team numbering (top view, x forward, y left, z up).
+# frame: mech's CAD frame for that thruster (from the 2026-12-04 export). Its +X runs
+#        along the thruster body and its origin is on the propeller axis.
+# sign:  +1 = a positive command pushes the robot along the frame's +X, -1 = along -X.
+# SIGNS PENDING ELECT CONFIRMATION (they set which way each motor/prop pushes).
 thruster_limits:
   max_n: 44.0      # 4.48 kgf fwd @14 V, interpolated from the 12 V / 16 V spec
   min_n: -34.0     # 3.51 kgf rev @14 V (reverse is weaker)
 thrusters:
-  t1: {xyz: [ 0.249, -0.127, -0.010], dir: [ 0.7071,  0.7071,  0.0]}  # front-right, horizontal
-  t2: {xyz: [ 0.249,  0.125, -0.012], dir: [ 0.7071, -0.7071,  0.0]}  # front-left,  horizontal
-  t3: {xyz: [-0.251, -0.128, -0.012], dir: [-0.7071,  0.7071,  0.0]}  # rear-right,  horizontal
-  t4: {xyz: [-0.251,  0.125, -0.010], dir: [-0.7071, -0.7071,  0.0]}  # rear-left,   horizontal
-  t5: {xyz: [ 0.148, -0.161,  0.138], dir: [ 0.0,     0.0,    -1.0]}  # front-right, vertical
-  t6: {xyz: [ 0.153,  0.158,  0.138], dir: [ 0.0,     0.0,    -1.0]}  # front-left,  vertical
-  t7: {xyz: [-0.155, -0.161,  0.138], dir: [ 0.0,     0.0,    -1.0]}  # rear-right,  vertical
-  t8: {xyz: [-0.150,  0.158,  0.138], dir: [ 0.0,     0.0,    -1.0]}  # rear-left,   vertical
+  t1: {frame: thr_fr_h, sign: -1}   # front-right, horizontal
+  t2: {frame: thr_fl_h, sign: -1}   # front-left,  horizontal
+  t3: {frame: thr_rr_h, sign: -1}   # rear-right,  horizontal
+  t4: {frame: thr_rl_h, sign: -1}   # rear-left,   horizontal
+  t5: {frame: thr_fr_v, sign:  1}   # front-right, vertical
+  t6: {frame: thr_fl_v, sign:  1}   # front-left,  vertical
+  t7: {frame: thr_rr_v, sign:  1}   # rear-right,  vertical
+  t8: {frame: thr_rl_v, sign:  1}   # rear-left,   vertical
+
+# IMU (simulated, on mech's imu_link: upright, same axes as base_link).
+# Real IMU: TDK InvenSense ICM-42688-P (6-axis). Values from its datasheet
+# DS-000347 v1.6, board-level, 25 C. rate_hz is a placeholder until elect sets the ODR.
+imu:
+  rate_hz: 100.0
+  # Gaussian noise, same on x/y/z. Off by default (set true to test localization).
+  #   *_noise_std = datasheet noise density x sqrt(rate_hz)  -> recompute if rate_hz changes
+  #   *_bias_std  = datasheet initial offset tolerance (a new random offset each launch)
+  noise_enabled: false
+  gyro_noise_std: 4.89e-4     # rad/s   0.0028 deg/s/sqrt(Hz) @ 100 Hz
+  gyro_bias_mean: 0.0         # rad/s
+  gyro_bias_std: 8.73e-3      # rad/s   initial ZRO tolerance +-0.5 deg/s
+  accel_noise_std: 6.87e-3    # m/s^2   70 ug/sqrt(Hz) (z axis; x/y 65) @ 100 Hz
+  accel_bias_mean: 0.0        # m/s^2
+  accel_bias_std: 0.196       # m/s^2   zero-g initial tolerance +-20 mg

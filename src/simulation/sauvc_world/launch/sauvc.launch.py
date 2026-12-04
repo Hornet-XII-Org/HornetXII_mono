@@ -1,4 +1,5 @@
 import os
+import sys
 import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_share_directory
@@ -11,6 +12,7 @@ from launch_ros.actions import Node
 
 def launch_setup(context):
     mode = LaunchConfiguration('mode').perform(context)
+    robot = LaunchConfiguration('robot').perform(context)
     pkg = get_package_share_directory("sauvc_world")
     sim_share = get_package_share_directory("auv_sims")
     dave_share = get_package_share_directory('dave_demos')
@@ -135,13 +137,23 @@ def launch_setup(context):
         output="screen",
     )
 
+    if robot == 'hornet':
+        # Hornet's spawn, robot_state_publisher and bridges live in hornet_sim.
+        sys.path.insert(0, os.path.join(
+            get_package_share_directory('hornet_sim'), 'launch'))
+        import hornet_description
+        robot_paths = hornet_description.resource_paths()
+        robot_nodes = hornet_description.robot_nodes(*robot_pose)
+    else:
+        robot_paths = []
+        robot_nodes = [thruster_bridge, state_bridge, spawn_robot]
+
     return [
         AppendEnvironmentVariable(
             'GZ_SIM_RESOURCE_PATH', os.path.join(pkg, 'models')),
+        *robot_paths,  # before `world`: Gazebo reads the path once at startup
         world,
-        thruster_bridge,
-        state_bridge,
-        spawn_robot,
+        *robot_nodes,
         *spawn_field,
         spawn_pool,
     ]
@@ -152,5 +164,8 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'mode', default_value='finals',
             description="Course layout: 'finals' or 'qualification'"),
+        DeclareLaunchArgument(
+            'robot', default_value='bluerov2',
+            description="Robot to spawn: 'bluerov2' or 'hornet'"),
         OpaqueFunction(function=launch_setup),
     ])

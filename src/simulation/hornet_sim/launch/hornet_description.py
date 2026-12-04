@@ -1,17 +1,19 @@
-"""Build Hornet's robot_description: xacro, then swap in our lighter visual mesh.
+"""Build Hornet's robot_description: xacro, then patch mech's meshes.
 
-Mech's URDF uses the 64 MB base_link.STL for both visual and collision. We keep their
-file untouched and patch the generated XML instead, so mech re-exports just drop in.
+Mech's thruster meshes are 7.4 MB each (kept out of git), so visuals use our 2 mm
+reduced copies in hornet_sim/meshes/<name>_visual.STL. All mech mesh collisions are
+dropped (the buoyancy box replaces them). Mech's files stay untouched, so re-exports
+just drop in.
 """
 import os
+import re
 import xml.etree.ElementTree as ET
 
 import xacro
 from ament_index_python.packages import get_package_share_directory
 
-MECH_MESH = 'package://assembly_software_test/meshes/base_link.STL'
 MECH_PREFIX = 'package://assembly_software_test/'
-OUR_MESH = 'package://hornet_sim/meshes/base_link_visual.STL'
+MECH_THRUSTER = re.compile(r'package://assembly_software_test/meshes/(thr_\w+)\.STL$')
 
 
 def build(static=True):
@@ -25,10 +27,53 @@ def build(static=True):
                 mesh = el.find('geometry/mesh')
                 if mesh is None:
                     continue
-                if tag == 'visual' and mesh.get('filename') == MECH_MESH:
-                    mesh.set('filename', OUR_MESH)
+                m = MECH_THRUSTER.match(mesh.get('filename', ''))
+                if tag == 'visual' and m:
+                    mesh.set('filename', f'package://hornet_sim/meshes/{m.group(1)}_visual.STL')
                 elif tag == 'collision' and mesh.get('filename', '').startswith(MECH_PREFIX):
                     # Mech's mesh collisions would add stray buoyancy (and graded buoyancy
                     # only supports boxes/spheres). The buoyancy_volume box replaces them.
                     link.remove(el)
     return ET.tostring(root, encoding='unicode')
+
+
+def resource_paths():
+    """Tell Gazebo where Hornet's meshes are. Must come BEFORE Gazebo starts in the
+    launch list: Gazebo reads GZ_SIM_RESOURCE_PATH only once, at startup."""
+    from launch.actions import AppendEnvironmentVariable
+    return [AppendEnvironmentVariable('GZ_SIM_RESOURCE_PATH', os.path.dirname(
+                get_package_share_directory(p))) for p in ('hornet_sim', 'assembly_software_test')]
+
+
+def robot_nodes(x='0', y='0', z='-1.0', yaw='0'):
+    """Spawn Hornet plus its robot_state_publisher and bridges (Gazebo may already run).
+    Put resource_paths() before the Gazebo world in the same launch list.
+
+    Used by hornet_pool.launch.py and by sauvc_world's sauvc.launch.py (robot:=hornet).
+    Topics: thrust in N on /hornet/thruster1..8/cmd_thrust, ground truth on
+    /model/hornet/odometry, IMU on /sensors/imu (frame imu_link).
+    """
+    from launch_ros.actions import Node
+
+    return [
+        Node(package='robot_state_publisher', executable='robot_state_publisher',
+             parameters=[{'robot_description': build(static=False), 'use_sim_time': True}],
+             output='screen'),
+        Node(package='ros_gz_sim', executable='create', name='spawn_hornet',
+             arguments=['-world', 'oceans_waves', '-name', 'hornet',
+                        '-topic', 'robot_description',
+                        '-x', str(x), '-y', str(y), '-z', str(z), '-Y', str(yaw)],
+             output='screen'),
+        Node(package='ros_gz_bridge', executable='parameter_bridge', name='hornet_bridge',
+             arguments=['/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
+                        '/model/hornet/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry',
+                        '/model/hornet/imu@sensor_msgs/msg/Imu[gz.msgs.IMU']
+             # ROS -> Gazebo thrust commands (N): /hornet/thrusterN/cmd_thrust
+             + [f'/model/hornet/joint/thruster{n}_joint/cmd_thrust@std_msgs/msg/Float64]gz.msgs.Double'
+                for n in range(1, 9)],
+             remappings=[(f'/model/hornet/joint/thruster{n}_joint/cmd_thrust',
+                          f'/hornet/thruster{n}/cmd_thrust') for n in range(1, 9)]
+             # Same topic name as the real IMU driver, so PNL's pipeline runs unchanged.
+             + [('/model/hornet/imu', '/sensors/imu')],
+             output='screen'),
+    ]
