@@ -17,7 +17,7 @@ This should work for any x, y and yaw(needs to be converted to a quaternion firs
 ```
 [-0.707107, -0.707107,  0.707107,  0.707107]
 [ 0.707107, -0.707107,  0.707107, -0.707107]
-[0.16405,   -0.16405,  -0.16405,   0.16405 ]
+[ 0.2717  , -0.2717  , -0.2717  ,  0.2717  ]
 ```
 for Fx, Fy and Myaw. There definitely is some sign issue somewhere :)
 
