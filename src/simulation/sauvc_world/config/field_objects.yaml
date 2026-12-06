@@ -1,0 +1,57 @@
+# SAUVC props for each course layout: the single source of truth.
+# sauvc.launch.py spawns these and sim_object_detection's fake detector reports them,
+# so edit positions here only.
+#
+# SAUVC finals layout for the Singapore Polytechnic pool (50 x 25 m).
+# Sources: official SAUVC 2025 arena diagram (positions) and the SAUVC 2027
+# rulebook v2027.3.2 of 2026-10-30 (object sizes; sauvc.org/rulebook). The diagram
+# is "not to scale" and the rules let the gate / flares / drum order vary, so these
+# are representative, not exact.
+#
+# Coordinates are the Gazebo world frame, which the sim treats as `map`:
+# x along the 50 m axis (shallow wall x=-25), y across (south wall y=-12.5,
+# north wall y=+12.5). The deep-section floor top is z=-2.0.
+#
+# Fields per object:
+#   model        model directory under sauvc_world/models
+#   name         Gazebo entity name (unique)
+#   x, y, z, yaw spawn pose of the model origin; z is the BASE of the object
+#   object_type  detection class, published on /objects/<object_type>/position.
+#                Same class names as Hornet-XII-PL's hornet_depth node.
+#                Leave it out for props that are never detected (the mat).
+#   instance_id  stable identity of this physical object (hornet_interfaces contract)
+#   center       point the detector reports, in the model frame (metres): the
+#                bounding-box centre of the mesh, or the opening centre for gates.
+
+finals:
+  # gate: 150 x 150 cm on the floor, ~12 m from the start wall
+  - {model: gate, name: sauvc_gate, x: 8.0, y: -0.5, z: -2.00, yaw: 1.5707963,
+     object_type: gate, instance_id: gate_01, center: [0.02, 0.0, 0.75]}
+  # orange flare: 4-8 m from the start wall, before the gate
+  - {model: flare_orange, name: flare_orange, x: 7.5, y: -6.5, z: -2.00, yaw: 1.5707963,
+     object_type: orange_flare, instance_id: orange_flare_01, center: [0.002, 0.075, 0.75]}
+  # target zone: 8 x 2 m green mat near the north wall, 4 drums on it.
+  # Top of the mat is 1 cm above the floor.
+  - {model: target_mat, name: target_mat, x: 6.0, y: 10.0, z: -1.99, yaw: 0.0}
+  - {model: drum_blue, name: drum_blue, x: 3.0, y: 10.0, z: -1.99, yaw: 0.0,
+     object_type: blue_drum, instance_id: blue_drum_01, center: [0.0, 0.0, 0.15]}
+  - {model: drum_red, name: drum_red_1, x: 5.0, y: 10.0, z: -1.99, yaw: 0.0,
+     object_type: red_drum, instance_id: red_drum_01, center: [0.0, 0.0, 0.15]}
+  - {model: drum_red, name: drum_red_2, x: 7.0, y: 10.0, z: -1.99, yaw: 0.0,
+     object_type: red_drum, instance_id: red_drum_02, center: [0.0, 0.0, 0.15]}
+  - {model: drum_red, name: drum_red_3, x: 9.0, y: 10.0, z: -1.99, yaw: 0.0,
+     object_type: red_drum, instance_id: red_drum_03, center: [0.0, 0.0, 0.15]}
+  # communication flares: anywhere in the main arena
+  - {model: flare_yellow, name: flare_yellow, x: 21.0, y: 6.5, z: -2.00, yaw: 0.0,
+     object_type: yellow_flare, instance_id: yellow_flare_01, center: [0.0, 0.0, 0.4]}
+  - {model: flare_red, name: flare_red, x: 20.5, y: 4.5, z: -2.00, yaw: 0.0,
+     object_type: red_flare, instance_id: red_flare_01, center: [0.0, 0.0, 0.4]}
+  - {model: flare_blue, name: flare_blue, x: 20.0, y: 2.5, z: -2.00, yaw: 0.0,
+     object_type: blue_flare, instance_id: blue_flare_01, center: [0.0, 0.0, 0.4]}
+
+qualification:
+  # The only prop is one gate hanging from the surface (two orange posts ~100 cm
+  # long + white top bar at the surface, 150 cm wide), ~10 m from the start line.
+  # z is the bottom of the posts, so their tops are at the water surface (z=0).
+  - {model: qualification_gate, name: qualification_gate, x: -14.4, y: 0.0, z: -1.0, yaw: 0.0,
+     object_type: gate, instance_id: gate_01, center: [0.0, 0.0, 0.5]}

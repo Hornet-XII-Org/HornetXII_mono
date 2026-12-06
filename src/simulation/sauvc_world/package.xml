@@ -11,6 +11,7 @@
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
   <depend>ros_gz_sim</depend>
   <exec_depend>auv_sims</exec_depend>
   <exec_depend>dave_demos</exec_depend>

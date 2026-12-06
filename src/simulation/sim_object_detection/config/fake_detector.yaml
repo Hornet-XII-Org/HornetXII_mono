@@ -1,0 +1,43 @@
+# Fake object detector settings. Prop positions come from
+# sauvc_world/config/field_objects.yaml, not from here.
+/**:  # any node name, so a renamed second instance still gets these settings
+  ros__parameters:
+    frame_id: map                # Gazebo world frame == map in the sim
+    rate_hz: 10.0
+    source: sim_ground_truth     # hornet_interfaces ObjectPosition.source
+
+    # false: perfect ground truth. Every prop, every update, exact position,
+    #        all on /objects/<type>/position.
+    # true:  only props inside a camera's view cone and range, with noise and dropouts.
+    #        Front-camera hits go to /objects/<type>/position, bottom-camera hits
+    #        to /bottom/objects/<type>/position (the PL contract's two outputs).
+    realistic: false
+
+    stddev_base_m: 0.01          # position sigma at zero range; covariance in perfect mode
+    stddev_per_m: 0.05           # extra sigma per metre of range (realistic only)
+    dropout_prob: 0.1            # chance a visible prop is missed per update (realistic only)
+    seed: -1                     # >= 0 for repeatable noise
+
+    # Realistic mode only. Checked in order; the first camera that sees a prop wins.
+    # Mounts are from mech's URDF (assembly_software_test). FOVs and ranges are
+    # placeholders until the cameras are chosen and the pool visibility is measured.
+    camera_names: [front, bottom]
+    cameras:
+      front:
+        topic_prefix: /objects
+        # Midpoint of front_camera_left/right_joint, pitched 30 deg down.
+        xyz: [0.145, 0.0, 0.0414]
+        rpy: [0.0, 0.5236, 0.0]
+        hfov_deg: 90.0
+        vfov_deg: 70.0
+        max_range_m: 8.0
+        min_range_m: 0.1
+      bottom:
+        topic_prefix: /bottom/objects
+        # bottom_camera_joint, looking straight down.
+        xyz: [0.0431, 0.051, -0.0095]
+        rpy: [0.0, 1.5708, 0.0]
+        hfov_deg: 80.0
+        vfov_deg: 60.0
+        max_range_m: 4.0
+        min_range_m: 0.1
