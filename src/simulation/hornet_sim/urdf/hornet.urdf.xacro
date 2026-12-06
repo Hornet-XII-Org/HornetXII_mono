@@ -13,11 +13,14 @@
       <preserveFixedJoint>true</preserveFixedJoint>
     </gazebo>
   </xacro:macro>
-  <xacro:keep_fixed joint="front_camera_left_joint"/>
+
+
+  <!-- <xacro:keep_fixed joint="front_camera_left_joint"/>
   <xacro:keep_fixed joint="front_camera_right_joint"/>
-  <xacro:keep_fixed joint="bottom_camera_joint"/>
+  <xacro:keep_fixed joint="bottom_camera_joint"/> -->
+  <!-- <xacro:keep_fixed joint="pressure_sensor_joint"/> -->
   <xacro:keep_fixed joint="imu_link_joint"/>
-  <xacro:keep_fixed joint="pressure_sensor_joint"/>
+
   <!-- Mech's thruster links: our thrusterN joints attach to them, so they must survive. -->
   <xacro:keep_fixed joint="thr_fr_h_joint"/>
   <xacro:keep_fixed joint="thr_fl_h_joint"/>
@@ -92,11 +95,11 @@
       </inertial>
       <!-- Orange rod (visual only, no collision so no extra buoyancy) pointing the way
            the ROBOT is pushed for a positive command. -->
-      <visual>
+      <!-- <visual>
         <origin xyz="${t['sign'] * 0.06} 0 0" rpy="0 ${pi / 2} 0"/>
         <geometry><cylinder radius="0.006" length="0.12"/></geometry>
         <material name="thruster_orange"><color rgba="1 0.5 0 1"/></material>
-      </visual>
+      </visual> -->
     </link>
     <joint name="thruster${n}_joint" type="continuous">
       <parent link="${t['frame']}"/>
@@ -132,7 +135,7 @@
        so no axis flip is needed, unlike BlueROV). Gazebo -> /model/hornet/imu, bridged to
        /sensors/imu with frame_id imu_link. Publishes raw accel + gyro; PNL's Madgwick filter
        computes the orientation, the same as with the real IMU. No noise yet (placeholder). -->
-  <gazebo reference="imu_link">
+  <gazebo>
     <sensor name="imu_sensor" type="imu">
       <always_on>1</always_on>
       <update_rate>${p['imu']['rate_hz']}</update_rate>
@@ -169,5 +172,132 @@
     <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
   </gazebo>
 
-  <!-- Next: depth sensor. -->
+  <!--
+  7. Cameras  
+  
+  See camera macro definition for more details
+  - Default parent link is base_link
+  - Change camera width and height if needed
+  - If available, include inertial parameters of cameras e.g. mass
+  -->
+
+  <xacro:macro name="camera_marker"
+    params="xyz rgba">
+    <visual>
+      <origin xyz="${xyz}" rpy="0 ${pi/2} 0"/>
+      <geometry><cylinder radius="0.01" length="0.01"/></geometry>
+      <material name="camera_marker_${rgba}"><color rgba="${rgba}"/></material>
+    </visual>
+  </xacro:macro>
+
+  <xacro:macro name="underwater_camera"
+    params="name topic camera_info_topic marker_rgba:='0 1 0 1'
+      parent:=base_link xyz:='0 0 0' rpy:='0 0 0'
+      mass:=0.0001 ixx:=0.0001 iyy:=0.0001 izz:=0.0001
+      update_rate:=30 horizontal_fov:=1.05
+      width:=640 height:=480 near:=0.1 far:=10.0">
+
+    <link name="${name}_link">
+      <inertial>
+        <mass value="${mass}"/>
+        <inertia ixx="${ixx}" ixy="0" ixz="0"
+                iyy="${iyy}" iyz="0" izz="${izz}"/>
+      </inertial>
+      <!-- <xacro:camera_marker xyz="0.000 0.000 0.000" rgba="${marker_rgba}"/> -->
+    </link>
+
+
+    <joint name="${name}_joint" type="fixed">
+      <parent link="${parent}"/>
+      <child link="${name}_link"/>
+      <origin xyz="${xyz}" rpy="${rpy}"/>
+    </joint>
+
+    <gazebo reference="${name}_joint">
+      <preserveFixedJoint>true</preserveFixedJoint>
+    </gazebo>
+
+    <gazebo reference="${name}_link">
+      <sensor name="underwater_camera" type="camera">
+        <update_rate>${update_rate}</update_rate>
+        <visualize>false</visualize>
+        <always_on>false</always_on>
+        <topic>${topic}</topic>
+        <camera>
+          <camera_info_topic>${camera_info_topic}</camera_info_topic>
+          <horizontal_fov>${horizontal_fov}</horizontal_fov>
+          <image>
+            <width>${width}</width>
+            <height>${height}</height>
+          </image>
+          <clip>
+            <near>${near}</near>
+            <far>${far}</far>
+          </clip>
+        </camera>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:underwater_camera
+    name="camera_right"
+    xyz="0.16625 -0.071 0.025"
+    topic="/model/hornet/camera/right"
+    marker_rgba="0.5 1 0 1"
+    camera_info_topic="/model/hornet/camera/right/camera_info"/>
+
+  <xacro:underwater_camera
+    name="camera_left"
+    xyz="0.16625 0.071 0.025"
+    topic="/model/hornet/camera/left"
+    marker_rgba="1 0.5 0 1"
+    camera_info_topic="/model/hornet/camera/left/camera_info"/>
+
+  <xacro:underwater_camera
+    name="camera_bottom"
+    xyz="0.15 0 -0.164"
+    rpy="0 ${pi/2} 0"
+    topic="/model/hornet/camera/bottom"
+    marker_rgba="1 0 0.5 1"
+    camera_info_topic="/model/hornet/camera/bottom/camera_info"/>
+
+  <!--
+  8. Depth Sensor
+  Mass is a placeholder, replace with actual mass if required
+  -->
+
+  <link name="depth_sensor_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.0001"/>
+      <inertia
+        ixx="0.0001" ixy="0" ixz="0"
+        iyy="0.0001" iyz="0"
+        izz="0.0001"/>
+    </inertial>
+  </link>
+
+  <joint name="depth_sensor_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="depth_sensor_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <!-- https://dave-ros2.notion.site/SeaPressure-Plugin-d2314d664f3e4884bb860369d87bd550 -->
+  <gazebo>
+    <plugin filename="sea_pressure_sensor"
+            name="dave_gz_sensor_plugins::SubseaPressureSensorPlugin">
+      <link_name>depth_sensor_link</link_name>
+      <!-- publishes to /model/<namespace>/<topic> -->
+      <namespace>hornet</namespace>
+      <topic>depth</topic>
+      <!-- publishing rate in Hz -->
+      <update_rate>60</update_rate>
+      <noise_sigma>3.0</noise_sigma>
+      <estimate_depth_on>false</estimate_depth_on>
+      <standard_pressure>101.325</standard_pressure>
+      <kPa_per_meter>9.80638</kPa_per_meter>
+    </plugin>
+  </gazebo>
+
 </robot>
