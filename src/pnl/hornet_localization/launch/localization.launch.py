@@ -25,6 +25,16 @@ def generate_launch_description() -> LaunchDescription:
 
     return LaunchDescription([
         DeclareLaunchArgument(
+            'use_bluerov_adapter',
+            default_value='true',
+            description='Start the BlueROV IMU axis adapter.',
+        ),
+        DeclareLaunchArgument(
+            'gravity_mps2',
+            default_value='9.81',
+            description='Gravity magnitude subtracted by the inertial estimator.',
+        ),
+        DeclareLaunchArgument(
             'use_sim',
             default_value='false',
             description='Use the simulator IMU adapter and simulator clock.',
@@ -35,7 +45,7 @@ def generate_launch_description() -> LaunchDescription:
             name='sim_imu_adapter_node',
             output='screen',
             parameters=[sim_time],
-            condition=IfCondition(use_sim),
+            condition=IfCondition(LaunchConfiguration('use_bluerov_adapter')),
         ),
         Node(
             package='imu_filter_madgwick',
@@ -63,6 +73,8 @@ def generate_launch_description() -> LaunchDescription:
             output='screen',
             parameters=[
                 {'imu_topic': '/localization/imu/aligned'},
+                {'gravity_mps2': ParameterValue(
+                    LaunchConfiguration('gravity_mps2'), value_type=float)},
                 sim_time,
             ],
         ),

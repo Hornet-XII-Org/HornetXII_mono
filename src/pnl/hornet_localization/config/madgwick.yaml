@@ -3,3 +3,6 @@ imu_filter_madgwick:
     use_mag: false
     publish_tf: false
     world_frame: enu
+    remove_gravity_vector: false
+    # Candidate gain for simulation testing; moving tests still required.
+    gain: 0.01
