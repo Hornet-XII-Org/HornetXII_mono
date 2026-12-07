@@ -1,0 +1,43 @@
+waypoint_executor:
+  ros__parameters:
+    mission: qualification
+    frame_id: world
+    state_topic: /model/hornet/odometry
+    controller_command_topic: /hornet/thruster1/cmd_thrust
+    # Gate pose/opening dimensions are read from sauvc_world's field/model files.
+    vehicle_length: 0.75
+    vehicle_width: 0.6
+    vehicle_height: 0.5
+    clearance_margin: 0.1
+    approach_distance: 1.5
+    exit_distance: 1.0
+    linear_speed: 0.2
+    yaw_rate: 0.35
+    waypoint_timeout: 120.0
+
+# Dedicated simulation tuning. Legacy PIDController_params.yaml stays available.
+PIDController:
+  ros__parameters:
+    control_mode: reference
+    state_topic: /model/hornet/odometry
+    state_frame: world
+    accept_cmd_vel: false
+    reference_timeout: 0.5
+    state_timeout: 0.5
+    max_thruster_force: 10.0
+    use_velocity_derivative: true
+    # Sim-only trim: -(1025 * 0.45 * 0.33 * 0.0738 - 10.8113) * 9.80665 N.
+    # Recalculate after CAD mass or buoyancy-box changes; not a hardware value.
+    heave_feedforward: -4.14
+    x_p: 12.0
+    x_i: 0.0
+    x_d: 10.0
+    y_p: 12.0
+    y_i: 0.0
+    y_d: 10.0
+    z_p: 15.0
+    z_i: 0.5
+    z_d: 10.0
+    yaw_p: 1.5
+    yaw_i: 0.0
+    yaw_d: 1.5
