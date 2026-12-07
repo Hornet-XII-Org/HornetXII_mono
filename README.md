@@ -19,14 +19,11 @@ Ubuntu 24.04 with ROS 2 Jazzy and Gazebo Harmonic is the reference development e
 
 ### Install DAVE and workspace dependencies
 
-Follow the [DAVE native installation manual](https://dave-ros2.notion.site/Native-Local-Installation-Manual-7c6d7be83a4947d28ae3e3eb6b7de5ee) for the Ubuntu host dependencies. When the manual reaches **Get source codes**, clone DAVE directly into this workspace and pin the last revision currently used by HornetXII instead of checking out DAVE's moving development branch:
+Follow the [DAVE native installation manual](https://dave-ros2.notion.site/Native-Local-Installation-Manual-7c6d7be83a4947d28ae3e3eb6b7de5ee) for the Ubuntu host dependencies. When the manual reaches **Get source codes**, initialize this repository's DAVE submodule at the recorded commit, `d2121a5b4457361e60106aaa029b0a448977d70e`, instead of cloning DAVE's moving development branch:
 
 ```bash
 cd ~/HornetXII_mono
-
-# Skip the clone command if src/dave already exists.
-git clone https://github.com/IOES-Lab/dave.git src/dave
-git -C src/dave checkout d2121a5b4457361e60106aaa029b0a448977d70e
+git submodule update --init --recursive --checkout
 ```
 
 Continue the DAVE manual after its source-code step, using `~/HornetXII_mono` as the ROS workspace. Then install dependencies declared by all packages in this workspace:
@@ -56,7 +53,8 @@ The following command deliberately uses Ubuntu's system Python. Use it even if C
 cd ~/HornetXII_mono
 source /opt/ros/jazzy/setup.bash
 
-colcon build --symlink-install
+colcon build --symlink-install \
+  --cmake-args -DPython_EXECUTABLE=/usr/bin/python3 -DPython3_EXECUTABLE=/usr/bin/python3
 
 source install/setup.bash
 ```
@@ -86,24 +84,35 @@ ros2 run controller_manager spawner pid_controller
 
 Gazebo may take longer on its first run while it downloads Fuel models.
 
-### Run BlueROV with the pool and gate
+### Run Hornet qualification practice
 
-After sourcing both environments, run:
+Start the controller and automatic mission in a sourced terminal first:
 
 ```bash
-ros2 launch sauvc_world sauvc.launch.py
+ros2 launch auv_navigation qualification.launch.py autostart:=true
 ```
 
-This starts the ocean world, six-thruster BlueROV, pool walls and floor, and
-orange gate. The pool interior is 50 × 25 m, with 1.28 m shallow and 2.00 m
-deep sections joined by a slope. Eight swimming-lane markings run along X.
-BlueROV starts at `(-24.4, 0, -0.65)` and the gate at `(-15, 0, -0.75)`,
-10 m from the shallow wall. This is a provisional qualification practice layout;
-the 2027 course allocation is not yet confirmed.
-The six `auv_controls/thrusterN/cmd_thrust` ROS topics accept thrust commands
-in newtons. This launch uses direct ROS control without ArduSub SITL or the
-single-thruster test PID controller. Odometry, IMU, joint states, and camera
-data are bridged from Gazebo to ROS.
+It waits for odometry. In another sourced terminal, start a fresh simulation:
+
+```bash
+ros2 launch sauvc_world sauvc.launch.py mode:=qualification robot:=hornet
+```
+
+Starting in this order avoids leaving the buoyant vehicle drifting without
+control while waiting. A robot that already drifted outside the practice bounds
+must be reset before a new attempt.
+
+This uses Hornet's eight thrusters and `/model/hornet/odometry` ground truth.
+The mission crosses the gate, turns 180 degrees beyond it, crosses back and
+holds underwater. Do not start another PID controller or keyboard teleop.
+The course and robot are selected explicitly because the general simulation
+launch defaults to the finals layout and BlueROV model.
+
+The gate's pose and opening dimensions are read from the same field/model files
+as the simulator. See the [navigation guide](src/navigation/README.md) for build,
+start/cancel, diagnostics, geometry assumptions and isolated physics checks.
+The pool is 50 x 25 m with 1.28 m shallow and 2.0 m deep sections. IMU data is
+available for P&L, but this mission uses ground truth instead of localization.
 
 The pool uses Singapore Polytechnic inspired pale ceramic tiles and navy lane
 markings. Tile sizes and marking spacing are visual estimates; photographic
