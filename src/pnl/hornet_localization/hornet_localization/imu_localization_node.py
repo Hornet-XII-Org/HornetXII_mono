@@ -7,10 +7,12 @@ import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
 from sensor_msgs.msg import Imu, MagneticField
-from tf2_ros import TransformBroadcaster
+from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformListener
 
 from hornet_localization.inertial_estimator import InertialEstimator
+from hornet_localization.imu_mounting import ImuMountingCompensator
 
 
 def normalized_quaternion_xyzw(quaternion):
@@ -86,8 +88,14 @@ class ImuLocalizationNode(Node):
         self.odometry_publisher = self.create_publisher(
             Odometry, odometry_topic, 10)
         self.tf_broadcaster = TransformBroadcaster(self)
+        self.tf_buffer = Buffer(node=self)
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.imu_mounting = ImuMountingCompensator()
 
-        self.estimator = InertialEstimator()
+        self.declare_parameter('gravity_mps2', 9.81)
+        self.estimator = InertialEstimator(
+            gravity_mps2=self.get_parameter('gravity_mps2').value,
+        )
         self.latest_magnetic_field = None
         self.estimator_pending_warning_sent = False
 
@@ -126,6 +134,55 @@ class ImuLocalizationNode(Node):
             message.linear_acceleration.z,
         )
 
+        if (not message.header.frame_id
+                or message.linear_acceleration_covariance[0] < 0.0
+                or message.angular_velocity_covariance[0] < 0.0):
+            self.get_logger().warning(
+                'Ignoring IMU without a frame, acceleration or gyro data',
+                throttle_duration_sec=5.0,
+            )
+            return
+
+        if message.header.frame_id == self.base_frame:
+            translation = (0.0, 0.0, 0.0)
+            mounting_rotation = (0.0, 0.0, 0.0, 1.0)
+        else:
+            try:
+                mounting = self.tf_buffer.lookup_transform(
+                    self.base_frame,
+                    message.header.frame_id,
+                    Time.from_msg(message.header.stamp),
+                ).transform
+            except TransformException as error:
+                self.get_logger().warning(
+                    f'Waiting for IMU mounting TF: {error}',
+                    throttle_duration_sec=5.0,
+                )
+                return
+            t, q = mounting.translation, mounting.rotation
+            translation = (t.x, t.y, t.z)
+            mounting_rotation = (q.x, q.y, q.z, q.w)
+
+        gyro = message.angular_velocity
+        try:
+            converted = self.imu_mounting.update(
+                timestamp_sec,
+                acceleration_body,
+                (gyro.x, gyro.y, gyro.z),
+                orientation,
+                translation,
+                mounting_rotation,
+            )
+        except ValueError as error:
+            self.get_logger().warning(
+                f'Ignoring invalid IMU mounting sample: {error}',
+                throttle_duration_sec=5.0,
+            )
+            return
+        if converted is None:
+            return
+        acceleration_body, angular_velocity_base, orientation = converted
+
         try:
             estimate = self.estimator.update(
                 timestamp_sec,
@@ -161,6 +218,7 @@ class ImuLocalizationNode(Node):
             position_map,
             velocity_base,
             orientation,
+            angular_velocity_base,
         )
 
     def magnetic_field_callback(self, message: MagneticField) -> None:
@@ -181,6 +239,7 @@ class ImuLocalizationNode(Node):
         position_map,
         velocity_base,
         orientation,
+        angular_velocity_base,
     ) -> None:
         """Publish one estimate through both standard ROS representations."""
         odometry = Odometry()
@@ -200,10 +259,10 @@ class ImuLocalizationNode(Node):
         odometry.twist.twist.linear.y = velocity_base[1]
         odometry.twist.twist.linear.z = velocity_base[2]
 
-        # This initial interface assumes the IMU axes are aligned with
-        # base_link. Replace this direct copy with a measured mounting
-        # transform if the hardware uses a different orientation.
-        odometry.twist.twist.angular = imu_message.angular_velocity
+        # The gyro has already been rotated into base_frame axes.
+        odometry.twist.twist.angular.x = angular_velocity_base[0]
+        odometry.twist.twist.angular.y = angular_velocity_base[1]
+        odometry.twist.twist.angular.z = angular_velocity_base[2]
         self.odometry_publisher.publish(odometry)
 
         transform = TransformStamped()
