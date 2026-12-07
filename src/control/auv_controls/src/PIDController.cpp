@@ -5,6 +5,9 @@
 #include <fmt/core.h>
 #include <vector>
 #include <array>
+#include <algorithm>
+#include <chrono>
+#include <limits>
 #include "rclcpp/rclcpp.hpp"
 #include "geometry_msgs/msg/pose_array.hpp"
 #include "nav_msgs/msg/odometry.hpp"
@@ -36,9 +39,26 @@ public:
         this->param_subscriber = std::make_shared<rclcpp::ParameterEventHandler>(this);
 
         this->declare_parameter("control_mode", "reference");        
+        this->declare_parameter("state_topic", STATE_TOPIC);
+        this->declare_parameter("accept_cmd_vel", true);
+        this->declare_parameter("state_timeout", 0.5);
+        this->declare_parameter("reference_timeout", 0.0);
+        this->declare_parameter("command_timeout", 0.0);
+        this->declare_parameter("use_velocity_derivative", false);
+        this->declare_parameter("heave_feedforward", 0.0);
+        this->declare_parameter("state_frame", "");
+        this->declare_parameter("yaw_for_reached", 0.1);
+        this->declare_parameter("speed_for_reached", 0.08);
+        this->declare_parameter("settle_time", 0.7);
         this->declare_parameter("tam_inv", this->defaultTamInverse);
         this->declare_parameter("max_thruster_force", 10.0);
         this->dist_for_reached = this->declare_parameter("dist_for_reached", this->dist_for_reached);
+        const auto tam = this->get_parameter("tam_inv").as_double_array();
+        if (tam.size() != 12 || !std::all_of(tam.begin(), tam.end(), [](double v) { return std::isfinite(v); }) ||
+            !std::isfinite(this->get_parameter("max_thruster_force").as_double()) ||
+            this->get_parameter("max_thruster_force").as_double() <= 0.0) {
+            throw std::invalid_argument("Expected 12 finite TAM entries and a positive thrust limit");
+        }
         for (int i = 0;i < 8; i++) {
             this->declare_parameter(fmt::format("thruster_{}_coefficient", i+1), 1.0);
         }                        
@@ -74,7 +94,8 @@ public:
         
 
         //subscribe to current state, where the robot is based on Odom
-        stateSubscriber = this->create_subscription<nav_msgs::msg::Odometry>(STATE_TOPIC, 10, 
+        stateSubscriber = this->create_subscription<nav_msgs::msg::Odometry>(
+            this->get_parameter("state_topic").as_string(), rclcpp::SensorDataQoS(),
             [this](nav_msgs::msg::Odometry::ConstSharedPtr msg) {
                 stateCallback(msg);
             });
@@ -97,9 +118,13 @@ public:
         }       
 
         
-        //for ROS action, currently untested and not sure if it works LOL
+        // Pose action; the qualification executor uses /reference directly.
         auto handle_goal = [this](const rclcpp_action::GoalUUID & uuid, std::shared_ptr<const MoveTo::Goal> goal)
         {
+            if (this->get_parameter("control_mode").as_string() != "reference" ||
+                !validPose(goal->target) || this->active_goal) {
+                return rclcpp_action::GoalResponse::REJECT;
+            }
             RCLCPP_INFO(this->get_logger(), "received target %.3f, %.3f, %.3f", 
                 goal->target.position.x, goal->target.position.y, goal->target.position.z);
             (void)uuid;
@@ -110,7 +135,6 @@ public:
         {
             RCLCPP_INFO(this->get_logger(), "Received request to cancel goal");
             (void)goal_handle;
-            this->active_goal.reset();
             return rclcpp_action::CancelResponse::ACCEPT;
         };
 
@@ -119,6 +143,9 @@ public:
             this->active_goal = goal_handle;
             const auto goal = goal_handle->get_goal();
             this->reference = goal->target;
+            this->has_reference = true;
+            this->settled_since = std::numeric_limits<double>::quiet_NaN();
+            resetPids();
             RCLCPP_INFO(this->get_logger(), "all good");
         };
 
@@ -128,6 +155,30 @@ public:
             handle_goal,
             handle_cancel,
             handle_accepted);
+        watchdog_ = this->create_wall_timer(std::chrono::milliseconds(100), [this]() {
+            const auto now = std::chrono::steady_clock::now();
+            const bool direct = this->get_parameter("control_mode").as_string() == "direct";
+            const double command_timeout = this->get_parameter("command_timeout").as_double();
+            const bool stale_state = !direct &&
+                std::chrono::duration<double>(now-last_state).count() > this->get_parameter("state_timeout").as_double();
+            const bool stale_command = direct && command_timeout > 0.0 &&
+                std::chrono::duration<double>(now-last_command).count() > command_timeout;
+            const double reference_timeout = this->get_parameter("reference_timeout").as_double();
+            const bool stale_reference = !direct && !active_goal && reference_timeout > 0.0 &&
+                std::chrono::duration<double>(now-last_reference).count() > reference_timeout;
+            if (stale_state || stale_command || stale_reference) {
+                commandForce(0, 0, 0, 0);
+                resetPids();
+                prev_timestamp = std::numeric_limits<double>::quiet_NaN();
+                if (active_goal) {
+                    auto result = std::make_shared<MoveTo::Result>();
+                    result->success = false;
+                    if (active_goal->is_canceling()) { active_goal->canceled(result); }
+                    else { active_goal->abort(result); }
+                    active_goal.reset();
+                }
+            }
+        });
     }
 
     std::shared_ptr<rclcpp::ParameterEventHandler> param_subscriber;
@@ -147,14 +198,22 @@ public:
     double dist_for_reached = 0.1;
 
     // dummy values, reinitialized in constructor so we can take in parameter values
-    control_toolbox::AntiWindupStrategy strategy;
+    control_toolbox::AntiWindupStrategy strategy = [] {
+        control_toolbox::AntiWindupStrategy value;
+        value.type = control_toolbox::AntiWindupStrategy::CONDITIONAL_INTEGRATION;
+        return value;
+    }();
     std::array<control_toolbox::Pid, 4> pids = {
         control_toolbox::Pid(0.0, 0.0, 0.0, 10.0, -10.0, this->strategy),
         control_toolbox::Pid(0.0, 0.0, 0.0, 10.0, -10.0, this->strategy),
         control_toolbox::Pid(0.0, 0.0, 0.0, 10.0, -10.0, this->strategy),
         control_toolbox::Pid(0.0, 0.0, 0.0, 10.0, -10.0, this->strategy),
     };
-    double prev_timestamp;
+    double prev_timestamp = std::numeric_limits<double>::quiet_NaN();
+    double settled_since = std::numeric_limits<double>::quiet_NaN();
+    bool has_reference = false;
+    rclcpp::TimerBase::SharedPtr watchdog_;
+    std::chrono::steady_clock::time_point last_state{}, last_reference{}, last_command{};
 
     rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr thrusterPub[8];    
 
@@ -168,11 +227,34 @@ public:
     };
 
     void referenceCallback(const geometry_msgs::msg::Pose::ConstSharedPtr msg)
-    { this->reference = *msg; }
+    {
+        if (!validPose(*msg) || active_goal) { return; }
+        this->reference = *msg;
+        has_reference = true;
+        last_reference = std::chrono::steady_clock::now();
+    }
+
+    bool validPose(const geometry_msgs::msg::Pose& pose) const
+    {
+        const auto& q = pose.orientation;
+        const double norm = q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w;
+        return std::isfinite(pose.position.x) && std::isfinite(pose.position.y) &&
+            std::isfinite(pose.position.z) && std::isfinite(norm) && std::abs(norm-1.0) < 0.02;
+    }
+
+    void resetPids()
+    {
+        for (auto& pid : pids) { pid.reset(); }
+        settled_since = std::numeric_limits<double>::quiet_NaN();
+    }
 
     //Twist control, scuffed HAHAHAHA
     void cmdCallback(const geometry_msgs::msg::Twist::ConstSharedPtr msg)
     {    
+        if (!this->get_parameter("accept_cmd_vel").as_bool() || active_goal ||
+            !std::isfinite(msg->linear.x) || !std::isfinite(msg->linear.y) ||
+            !std::isfinite(msg->linear.z) || !std::isfinite(msg->angular.z)) { return; }
+        last_command = std::chrono::steady_clock::now();
         if (this->get_parameter("control_mode").as_string() == "direct")
         {
             commandForce(msg->linear.x * 5, msg->linear.y * 5, msg->linear.z * 10, msg->angular.z * 0.2);
@@ -186,18 +268,50 @@ public:
     */
     void stateCallback(const nav_msgs::msg::Odometry::ConstSharedPtr msg)
     {        
+        const auto& v = msg->twist.twist;
+        const auto frame = this->get_parameter("state_frame").as_string();
+        if (!validPose(msg->pose.pose) || (!frame.empty() && frame != msg->header.frame_id) ||
+            !std::isfinite(v.linear.x) || !std::isfinite(v.linear.y) || !std::isfinite(v.linear.z) ||
+            !std::isfinite(v.angular.x) || !std::isfinite(v.angular.y) || !std::isfinite(v.angular.z)) {
+            commandForce(0, 0, 0, 0);
+            resetPids();
+            return;
+        }
+        last_state = std::chrono::steady_clock::now();
         if (this->get_parameter("control_mode").as_string() == "direct")
             return;
 
         double currentStamp = msg->header.stamp.sec + msg->header.stamp.nanosec/(1e9);
         //big jump in time, let the next time loop
-        if (currentStamp - prev_timestamp > 0.1) {
-            RCLCPP_WARN(this->get_logger(), "time jump of %.5fs!!", currentStamp - prev_timestamp);  
+        if (!has_reference) { reference = msg->pose.pose; has_reference = true; }
+        const double reference_timeout = this->get_parameter("reference_timeout").as_double();
+        if (reference_timeout > 0.0 && !active_goal &&
+            std::chrono::duration<double>(last_state-last_reference).count() > reference_timeout) {
+            commandForce(0, 0, 0, 0);
+            resetPids();
             prev_timestamp = currentStamp;
+            return;
+        }
+        if (!std::isfinite(prev_timestamp) || currentStamp <= prev_timestamp || currentStamp - prev_timestamp > 0.5) {
+            prev_timestamp = currentStamp;
+            commandForce(0, 0, 0, 0);
+            resetPids();
             return;
         }
         //compute xy-yaw pid effort
         geometry_msgs::msg::Pose state = msg->pose.pose;
+        if (active_goal && active_goal->is_canceling()) {
+            reference = state;
+            last_reference = last_state;
+            auto result = std::make_shared<MoveTo::Result>();
+            result->success = false;
+            active_goal->canceled(result);
+            active_goal.reset();
+            resetPids();
+            commandForce(0, 0, 0, 0);
+            prev_timestamp = currentStamp;
+            return;
+        }
 
         double stateYaw = tf2::getYaw(state.orientation);
         double refYaw = tf2::getYaw(reference.orientation);
@@ -216,31 +330,44 @@ public:
             std::sin(refYaw - stateYaw),
             std::cos(refYaw - stateYaw));
 
-        RCLCPP_INFO(this->get_logger(), "fwd: %f, lft: %f, dz: %f, dYaw: %f",
-            errorForward, errorLeft, dz, yawError);        
-        double forwardEffort = pids[0].compute_command(errorForward, currentStamp - prev_timestamp);
-        double leftEffort    = pids[1].compute_command(errorLeft,    currentStamp - prev_timestamp);
-        double zEffort       = pids[2].compute_command(dz,           currentStamp - prev_timestamp);
-        double yawEffort     = pids[3].compute_command(yawError,     currentStamp - prev_timestamp);
+        const double dt = currentStamp-prev_timestamp;
+        double forwardEffort, leftEffort, zEffort, yawEffort;
+        if (this->get_parameter("use_velocity_derivative").as_bool()) {
+            const auto& q = state.orientation;
+            const tf2::Vector3 world_velocity = tf2::quatRotate(
+                tf2::Quaternion(q.x, q.y, q.z, q.w), tf2::Vector3(v.linear.x, v.linear.y, v.linear.z));
+            forwardEffort = pids[0].compute_command(errorForward, -v.linear.x, dt);
+            leftEffort = pids[1].compute_command(errorLeft, -v.linear.y, dt);
+            zEffort = pids[2].compute_command(dz, -world_velocity.z(), dt);
+            yawEffort = pids[3].compute_command(yawError, -v.angular.z, dt);
+        } else {
+            forwardEffort = pids[0].compute_command(errorForward, dt);
+            leftEffort = pids[1].compute_command(errorLeft, dt);
+            zEffort = pids[2].compute_command(dz, dt);
+            yawEffort = pids[3].compute_command(yawError, dt);
+        }
+        zEffort += this->get_parameter("heave_feedforward").as_double();
 
         commandForce(forwardEffort, leftEffort, zEffort, yawEffort);
 
         // handle active actions
         if (this->active_goal != nullptr) {
-            if (this->active_goal->is_canceling()) {
-                this->reference = state;
-                this->active_goal.reset();
-            }
-
             auto feedback = std::make_shared<MoveTo::Feedback>();
             feedback->current = state;
             active_goal->publish_feedback(feedback);
 
-            if (dist(state, this->reference) < this->get_parameter("dist_for_reached").as_double()) {
+            const bool reached = dist(state, reference) < this->get_parameter("dist_for_reached").as_double() &&
+                std::abs(yawError) < this->get_parameter("yaw_for_reached").as_double() &&
+                std::hypot(std::hypot(v.linear.x, v.linear.y), v.linear.z) < this->get_parameter("speed_for_reached").as_double() &&
+                std::abs(v.angular.z) < this->get_parameter("speed_for_reached").as_double();
+            if (!reached) { settled_since = std::numeric_limits<double>::quiet_NaN(); }
+            else if (!std::isfinite(settled_since)) { settled_since = currentStamp; }
+            else if (currentStamp-settled_since >= this->get_parameter("settle_time").as_double()) {
                 auto result = std::make_shared<MoveTo::Result>();
                 result->success = true;
                 this->active_goal->succeed(result);
                 this->active_goal.reset();
+                last_reference = last_state;
             }
         }
 
@@ -255,6 +382,7 @@ public:
 
         std::vector<double> tamInvValues;
         this->get_parameter("tam_inv", tamInvValues);
+        if (tamInvValues.size() != 12) { return; }
         Eigen::Map<Eigen::Matrix<double, 4, 3, Eigen::RowMajor>> tamInverse(tamInvValues.data());
 
         Eigen::VectorXd allocation(4);
@@ -276,7 +404,10 @@ public:
     void publishThrust(int idx, float value) {        
         auto msg = std_msgs::msg::Float64();
         double coefficient = this->get_parameter(fmt::format("thruster_{}_coefficient", idx+1)).as_double();
-        msg.data = value * coefficient;        
+        const double limit = this->get_parameter("max_thruster_force").as_double();
+        const double command = value * coefficient;
+        msg.data = std::isfinite(command) && std::isfinite(limit) && limit > 0.0 ?
+            std::clamp(command, -limit, limit) : 0.0;
         this->thrusterPub[idx]->publish(msg);
     }
 
