@@ -15,10 +15,11 @@
   </xacro:macro>
 
 
-  <!-- <xacro:keep_fixed joint="front_camera_left_joint"/>
+  <!-- Mech's sensor frames: our camera and depth sensors attach to them (positions from CAD). -->
+  <xacro:keep_fixed joint="front_camera_left_joint"/>
   <xacro:keep_fixed joint="front_camera_right_joint"/>
-  <xacro:keep_fixed joint="bottom_camera_joint"/> -->
-  <!-- <xacro:keep_fixed joint="pressure_sensor_joint"/> -->
+  <xacro:keep_fixed joint="bottom_camera_joint"/>
+  <xacro:keep_fixed joint="pressure_sensor_joint"/>
   <xacro:keep_fixed joint="imu_link_joint"/>
 
   <!-- Mech's thruster links: our thrusterN joints attach to them, so they must survive. -->
@@ -134,8 +135,9 @@
   <!-- 6. IMU on mech's imu_link (mounted upright: x forward, y left, z up, like base_link,
        so no axis flip is needed, unlike BlueROV). Gazebo -> /model/hornet/imu, bridged to
        /sensors/imu with frame_id imu_link. Publishes raw accel + gyro; PNL's Madgwick filter
-       computes the orientation, the same as with the real IMU. No noise yet (placeholder). -->
-  <gazebo>
+       computes the orientation, the same as with the real IMU. No noise yet (placeholder).
+       reference="imu_link" is required: without it the sensor is not attached and never publishes. -->
+  <gazebo reference="imu_link">
     <sensor name="imu_sensor" type="imu">
       <always_on>1</always_on>
       <update_rate>${p['imu']['rate_hz']}</update_rate>
@@ -168,8 +170,44 @@
     </sensor>
   </gazebo>
   <gazebo>
-    <!-- Runs the IMU sensors. Loaded per robot: the DAVE world does not load it. -->
+    <!-- Runs the IMU and magnetometer sensors. Loaded per robot: the DAVE world loads neither. -->
     <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-magnetometer-system" name="gz::sim::systems::Magnetometer"/>
+  </gazebo>
+
+  <!-- 7. Magnetometer (MMC5983MA). Its frame is ours, not in mech's URDF.
+       placeholder position, subject to change; move this joint only.
+       Gazebo -> /model/hornet/magnetometer (gauss), bridged to ROS, then
+       mag_gauss_to_tesla.py republishes it on /sensors/magnetic_field (tesla, frame_id mag_link).
+       Settings in hornet_params.yaml (mag:). -->
+  <!-- Tiny inertial (1 g) only so Gazebo keeps the link; massless links are dropped. -->
+  <link name="mag_link">
+    <inertial>
+      <mass value="0.001"/>
+      <inertia ixx="1e-9" ixy="0" ixz="0" iyy="1e-9" iyz="0" izz="1e-9"/>
+    </inertial>
+  </link>
+  <joint name="mag_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="mag_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+  <xacro:keep_fixed joint="mag_joint"/>
+  <gazebo reference="mag_link">
+    <sensor name="magnetometer" type="magnetometer">
+      <always_on>1</always_on>
+      <update_rate>${p['mag']['rate_hz']}</update_rate>
+      <topic>/model/hornet/magnetometer</topic>
+      <gz_frame_id>mag_link</gz_frame_id>
+      <!-- Noise only when mag.noise_enabled is true. -->
+      <xacro:if value="${p['mag']['noise_enabled']}">
+        <magnetometer>
+          <x><noise type="gaussian"><mean>0</mean><stddev>${p['mag']['noise_std']}</stddev></noise></x>
+          <y><noise type="gaussian"><mean>0</mean><stddev>${p['mag']['noise_std']}</stddev></noise></y>
+          <z><noise type="gaussian"><mean>0</mean><stddev>${p['mag']['noise_std']}</stddev></noise></z>
+        </magnetometer>
+      </xacro:if>
+    </sensor>
   </gazebo>
 
   <!--
@@ -239,24 +277,25 @@
     </gazebo>
   </xacro:macro>
 
+  <!-- Each camera sits on mech's CAD frame (on the lens, looking along +x; the front pair is
+       tilted 30 deg down, the bottom one points straight down). Move cameras in CAD, not here. -->
   <xacro:underwater_camera
     name="camera_right"
-    xyz="0.16625 -0.071 0.025"
+    parent="front_camera_right"
     topic="/model/hornet/camera/right"
     marker_rgba="0.5 1 0 1"
     camera_info_topic="/model/hornet/camera/right/camera_info"/>
 
   <xacro:underwater_camera
     name="camera_left"
-    xyz="0.16625 0.071 0.025"
+    parent="front_camera_left"
     topic="/model/hornet/camera/left"
     marker_rgba="1 0.5 0 1"
     camera_info_topic="/model/hornet/camera/left/camera_info"/>
 
   <xacro:underwater_camera
     name="camera_bottom"
-    xyz="0.15 0 -0.164"
-    rpy="0 ${pi/2} 0"
+    parent="bottom_camera"
     topic="/model/hornet/camera/bottom"
     marker_rgba="1 0 0.5 1"
     camera_info_topic="/model/hornet/camera/bottom/camera_info"/>
@@ -277,11 +316,14 @@
     </inertial>
   </link>
 
+  <!-- On mech's pressure_sensor frame (CAD position). -->
   <joint name="depth_sensor_joint" type="fixed">
-    <parent link="base_link"/>
+    <parent link="pressure_sensor"/>
     <child link="depth_sensor_link"/>
     <origin xyz="0 0 0" rpy="0 0 0"/>
   </joint>
+
+  <xacro:keep_fixed joint="depth_sensor_joint"/>
 
   <!-- https://dave-ros2.notion.site/SeaPressure-Plugin-d2314d664f3e4884bb860369d87bd550 -->
   <gazebo>
@@ -293,7 +335,9 @@
       <topic>depth</topic>
       <!-- publishing rate in Hz -->
       <update_rate>60</update_rate>
-      <noise_sigma>3.0</noise_sigma>
+      <!-- kPa. Blue Robotics Bar30 (MS5837-30BA): resolution 0.2 mbar = 0.02 kPa (2 mm).
+           The plugin does NOT add noise (DAVE TODO); this only sets the reported variance. -->
+      <noise_sigma>0.02</noise_sigma>
       <estimate_depth_on>false</estimate_depth_on>
       <standard_pressure>101.325</standard_pressure>
       <kPa_per_meter>9.80638</kPa_per_meter>

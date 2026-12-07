@@ -1,9 +1,10 @@
 # Non-CAD numbers for the Hornet sim. hornet.urdf.xacro reads this file.
 # PLACEHOLDERS until mech / elect give real values.
 
-# The DAVE world's buoyancy plugin uses 1025 (sea water); the SAUVC pool is
-# fresh (~1000). Buoyant force = box volume x 1025 x g until the world is fixed.
-world_water_density: 1025.0
+# Pool water (SAUVC pool is fresh): 1000 kg/m^3. Used by our Hydrodynamics plugin
+# (drag / added mass). NOTE: buoyancy comes from the DAVE world's Buoyancy plugin,
+# which still uses 1025 (sea water): buoyant force = box volume x 1025 x g.
+world_water_density: 1000.0
 
 # Buoyancy stand-in. NOT the robot's shape: only its volume and centre matter.
 # CAD total mass = 10.79 kg (mech export of 2026-12-04, thrusters are separate links);
@@ -50,16 +51,31 @@ thrusters:
 
 # IMU (simulated, on mech's imu_link: upright, same axes as base_link).
 # Real IMU: TDK InvenSense ICM-42688-P (6-axis). Values from its datasheet
-# DS-000347 v1.6, board-level, 25 C. rate_hz is a placeholder until elect sets the ODR.
+# DS-000347 v1.6, board-level, 25 C. rate_hz = 200 Hz ODR (elect).
 imu:
-  rate_hz: 100.0
+  rate_hz: 200.0
   # Gaussian noise, same on x/y/z. Off by default (set true to test localization).
   #   *_noise_std = datasheet noise density x sqrt(rate_hz)  -> recompute if rate_hz changes
+  #     The true rule is density x sqrt(filter bandwidth); the bandwidth is pending elect,
+  #     so sqrt(rate) is a pessimistic placeholder (it overestimates the noise).
   #   *_bias_std  = datasheet initial offset tolerance (a new random offset each launch)
   noise_enabled: false
-  gyro_noise_std: 4.89e-4     # rad/s   0.0028 deg/s/sqrt(Hz) @ 100 Hz
+  gyro_noise_std: 6.91e-4     # rad/s   0.0028 deg/s/sqrt(Hz) x sqrt(200)
   gyro_bias_mean: 0.0         # rad/s
   gyro_bias_std: 8.73e-3      # rad/s   initial ZRO tolerance +-0.5 deg/s
-  accel_noise_std: 6.87e-3    # m/s^2   70 ug/sqrt(Hz) (z axis; x/y 65) @ 100 Hz
+  accel_noise_std: 9.71e-3    # m/s^2   70 ug/sqrt(Hz) (z axis; x/y 65) x sqrt(200)
   accel_bias_mean: 0.0        # m/s^2
   accel_bias_std: 0.196       # m/s^2   zero-g initial tolerance +-20 mg
+
+# Magnetometer (simulated, on our mag_link; see the xacro for its placeholder position).
+# Real part: MEMSIC MMC5983MA on the MMC5983-B board. The MMC5983-B user guide has no
+# specs; real values come from the MMC5983MA datasheet. Gazebo outputs gauss;
+# /sensors/magnetic_field is tesla (scripts/mag_gauss_to_tesla.py).
+# Sim limits (plumbing only, not heading tuning):
+#   - The DAVE world's spherical_coordinates is lat 35N, so the simulated Earth field is
+#     not the SAUVC pool's (Singapore, near the equator).
+#   - No magnetic disturbance from motors, battery or frame; the real sensor will have it.
+mag:
+  rate_hz: 50.0               # 50 Hz ODR (elect)
+  noise_enabled: false        # noise only applies when true
+  noise_std: 1.0e-3           # gauss (Gazebo's unit; = 1e-7 T), placeholder (fill from the MMC5983MA datasheet)
