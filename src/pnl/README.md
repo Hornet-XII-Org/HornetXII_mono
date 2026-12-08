@@ -15,11 +15,9 @@ metric velocity and dynamic grid-based floor height from
 
 ## Credits
 
-- *Hieu Vu:**
-  - 12-state Quaternion ESKF (`ekf_estimator.py`, `ekf_localization_node.py`,
-    `config/ekf.yaml`, `launch/ekf_localization.launch.py`)
-  - Tilt-projected optical-flow covariance handling and ESKF automated tests
-    (`test/test_ekf_estimator.py`)
+- **Hieu Vu:**
+  - ESKF integration (`ekf_estimator.py`, `ekf_localization_node.py`,
+    `config/ekf.yaml`, `launch/ekf_localization.launch.py`, `test/test_ekf_estimator.py`)
   - Dynamic pool-tile grid floor-height estimator
     (`optical_flow/include/optical_flow/grid_height_estimator.hpp` and its
     integration in `optical_flow/src/optical_flow_node.cpp`)
