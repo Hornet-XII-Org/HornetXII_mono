@@ -19,7 +19,7 @@ def generate_launch_description() -> LaunchDescription:
     sim_time = {'use_sim_time': ParameterValue(use_sim, value_type=bool)}
     madgwick_config = PathJoinSubstitution([
         FindPackageShare('hornet_localization'),
-        'config',
+        'madgwick_baseline',
         'madgwick.yaml',
     ])
 

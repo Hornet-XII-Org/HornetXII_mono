@@ -6,7 +6,22 @@ The mounting must be fixed relative to base_link. Gravity remains included.
 
 import math
 
-from hornet_localization.inertial_estimator import _rotate_vector
+
+def _rotate_vector(quaternion_xyzw, vector):
+    """Rotate ``vector`` by a unit quaternion in x, y, z, w order."""
+    x, y, z, w = quaternion_xyzw
+    vx, vy, vz = vector
+
+    # v' = v + w * t + (q_xyz cross t), where t = 2 * (q_xyz cross v).
+    tx = 2.0 * (y * vz - z * vy)
+    ty = 2.0 * (z * vx - x * vz)
+    tz = 2.0 * (x * vy - y * vx)
+
+    return (
+        vx + w * tx + y * tz - z * ty,
+        vy + w * ty + z * tx - x * tz,
+        vz + w * tz + x * ty - y * tx,
+    )
 
 
 def unit_quaternion(q):

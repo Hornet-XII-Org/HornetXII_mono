@@ -1,0 +1,24 @@
+%YAML:1.0
+---
+# Gazebo BlueROV2 downward camera (sauvc_world/models/robot/model.sdf).
+calibrated: 1
+extrinsics_calibrated: 1
+image_width: 640
+image_height: 480
+camera_frame: bluerov2/camera_down_link/underwater_camera
+body_frame: base_link
+rectified_camera_matrix: !!opencv-matrix
+   rows: 3
+   cols: 3
+   dt: d
+   data: [552.467041015625, 0., 320., 0., 552.4670791625977, 240., 0., 0., 1.]
+camera_to_body_quaternion_xyzw: !!opencv-matrix
+   rows: 4
+   cols: 1
+   dt: d
+   data: [0.7071067811865476, -0.7071067811865476, 0., 0.]
+camera_position_body_m: !!opencv-matrix
+   rows: 3
+   cols: 1
+   dt: d
+   data: [0.09, 0., -0.113]
