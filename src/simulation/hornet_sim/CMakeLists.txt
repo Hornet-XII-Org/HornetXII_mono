@@ -3,4 +3,6 @@ project(hornet_sim)
 find_package(ament_cmake REQUIRED)
 install(DIRECTORY config launch meshes urdf
   DESTINATION share/${PROJECT_NAME})
+install(PROGRAMS scripts/mag_gauss_to_tesla.py
+  DESTINATION lib/${PROJECT_NAME})
 ament_package()

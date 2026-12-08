@@ -35,6 +35,10 @@ metric velocity and dynamic grid-based floor height from
     (`inertial_estimator.py`, `madgwick_baseline/`, `yaw_aligner_node.py`,
     `localization.launch.py`) and `sim_imu_adapter_node.py` (BlueROV2 Gazebo
     IMU axis converter)
+- **Kian Mehta:**
+  - Rigid-body IMU mounting & lever-arm compensation (`imu_mounting.py`,
+    `test_imu_mounting.py`, `test_imu_mounting_callback.py`) and
+    `use_bluerov_adapter` / `gravity_mps2` launch parameters
 
 Avoid breaking shared ROS topic and TF contracts without coordinating first.
 

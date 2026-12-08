@@ -2,6 +2,8 @@ import os
 import sys
 import xml.etree.ElementTree as ET
 
+import yaml
+
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (AppendEnvironmentVariable, DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction)
@@ -72,40 +74,14 @@ def launch_setup(context):
         output='screen',
     )
 
-    # SAUVC finals layout for the Singapore Polytechnic pool (50 x 25 m).
-    # Sources: official SAUVC 2025 arena diagram (positions) and the SAUVC 2027
-    # rulebook v2027.3.2 of 2026-10-30 (object sizes; sauvc.org/rulebook). The diagram is "not to scale" and the rules let
-    # the gate / flares / drum order vary, so these are representative, not
-    # exact. Coordinates: x along the 50 m axis (shallow wall x=-25), y across
-    # (south wall y=-12.5, north wall y=+12.5). z is the BASE of each object;
-    # the deep-section floor top is z=-2.0.
-    #   - gate: 150 x 150 cm on the floor, ~12 m from the start wall
-    #   - orange flare: 4-8 m from the start wall, before the gate
-    #   - target zone: 8 x 2 m green mat near the north wall, 4 drums on it
-    #   - communication flares: anywhere in the main arena
-    finals_objects = [
-        # (model dir, entity name, x, y, z, yaw)
-        ('gate',         'sauvc_gate',    8.0,  -0.5, -2.00, 1.5707963),
-        ('flare_orange', 'flare_orange',  7.5,  -6.5, -2.00, 1.5707963),
-        ('target_mat',   'target_mat',    6.0,  10.0, -1.99, 0.0),  # top of mat 1 cm above floor
-        ('drum_blue',    'drum_blue',     3.0,  10.0, -1.99, 0.0),
-        ('drum_red',     'drum_red_1',    5.0,  10.0, -1.99, 0.0),
-        ('drum_red',     'drum_red_2',    7.0,  10.0, -1.99, 0.0),
-        ('drum_red',     'drum_red_3',    9.0,  10.0, -1.99, 0.0),
-        ('flare_yellow', 'flare_yellow', 21.0,   6.5, -2.00, 0.0),
-        ('flare_red',    'flare_red',    20.5,   4.5, -2.00, 0.0),
-        ('flare_blue',   'flare_blue',   20.0,   2.5, -2.00, 0.0),
-    ]
-    # Qualification: the only prop is one gate hanging from the surface
-    # (two orange posts ~100 cm long + white top bar at the surface, 150 cm
-    # wide), ~10 m from the start line. z is the bottom of the posts, so their
-    # tops are at the water surface (z=0).
-    qualification_objects = [
-        # (model dir, entity name, x, y, z, yaw)
-        ('qualification_gate', 'qualification_gate', -14.4, 0.0, -1.0, 0.0),
-    ]
-    field_objects = (qualification_objects if mode == 'qualification'
-                     else finals_objects)
+    # Props (positions, sizes, sources) live in config/field_objects.yaml, shared
+    # with sim_object_detection's fake detector so both agree on where things are.
+    with open(os.path.join(pkg, 'config', 'field_objects.yaml')) as f:
+        layouts = yaml.safe_load(f)
+    if mode not in layouts:
+        raise ValueError(f"mode must be one of {sorted(layouts)}, got '{mode}'")
+    field_objects = [(o['model'], o['name'], o['x'], o['y'], o['z'], o['yaw'])
+                     for o in layouts[mode]]
     spawn_field = [
         Node(
             package="ros_gz_sim",
@@ -148,6 +124,18 @@ def launch_setup(context):
         robot_paths = []
         robot_nodes = [thruster_bridge, state_bridge, spawn_robot]
 
+    fake_detection = []
+    if LaunchConfiguration('fake_detection').perform(context).lower() == 'true':
+        fake_detection = [IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(
+                get_package_share_directory('sim_object_detection'),
+                'launch', 'fake_detection.launch.py')),
+            launch_arguments={
+                'mode': mode,
+                'odom_topic': f'/model/{robot}/odometry',
+            }.items(),
+        )]
+
     return [
         AppendEnvironmentVariable(
             'GZ_SIM_RESOURCE_PATH', os.path.join(pkg, 'models')),
@@ -156,6 +144,7 @@ def launch_setup(context):
         *robot_nodes,
         *spawn_field,
         spawn_pool,
+        *fake_detection,
     ]
 
 
@@ -167,5 +156,9 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'robot', default_value='bluerov2',
             description="Robot to spawn: 'bluerov2' or 'hornet'"),
+        DeclareLaunchArgument(
+            'fake_detection', default_value='false',
+            description="'true' also starts sim_object_detection's fake detector, "
+                        "which publishes prop positions on /objects/<type>/position"),
         OpaqueFunction(function=launch_setup),
     ])

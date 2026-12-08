@@ -5,12 +5,14 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
 from geometry_msgs.msg import PointStamped, PoseWithCovarianceStamped, TransformStamped
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu, MagneticField
-from tf2_ros import TransformBroadcaster
+from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformListener
 
 from hornet_localization.ekf_estimator import QuaternionEkfEstimator, quat_to_rot
+from hornet_localization.imu_mounting import ImuMountingCompensator
 
 
 def stamp_to_sec(stamp) -> float:
@@ -96,6 +98,7 @@ class EkfLocalizationNode(Node):
         self.declare_parameter('accel_noise_std', 0.25)
         self.declare_parameter('gyro_noise_std', 0.015)
         self.declare_parameter('gyro_bias_rw_std', 1e-4)
+        self.declare_parameter('gravity_mps2', 9.81)
         self.declare_parameter('hold_vertical_zero', True)
         self.declare_parameter('max_flow_var', 25.0)
 
@@ -126,9 +129,13 @@ class EkfLocalizationNode(Node):
             depth_relative_to_start=bool(
                 self.get_parameter('depth_relative_to_start').value
             ),
+            gravity_mps2=float(self.get_parameter('gravity_mps2').value),
             hold_vertical_zero=hold_vertical_zero,
         )
         self._last_gyro_corr = np.zeros(3, dtype=float)
+        self.tf_buffer = Buffer(node=self)
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.imu_mounting = ImuMountingCompensator()
 
         self.odom_pub = self.create_publisher(
             Odometry, self.get_parameter('odometry_topic').value, 10
@@ -175,9 +182,60 @@ class EkfLocalizationNode(Node):
         t = stamp_to_sec(msg.header.stamp)
         a = (msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z)
         w = (msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z)
-        if not self.ekf.predict_imu(t, a, w):
+        if (
+            not msg.header.frame_id
+            or msg.linear_acceleration_covariance[0] < 0.0
+            or msg.angular_velocity_covariance[0] < 0.0
+        ):
+            self.get_logger().warning(
+                'Ignoring IMU without a frame, acceleration or gyro data',
+                throttle_duration_sec=5.0,
+            )
             return
-        self._last_gyro_corr = np.array(w, dtype=float) - self.ekf.bg
+
+        if msg.header.frame_id == self.base_frame:
+            translation = (0.0, 0.0, 0.0)
+            mounting_rotation = (0.0, 0.0, 0.0, 1.0)
+        else:
+            try:
+                mounting = self.tf_buffer.lookup_transform(
+                    self.base_frame,
+                    msg.header.frame_id,
+                    Time.from_msg(msg.header.stamp),
+                ).transform
+            except TransformException as error:
+                self.get_logger().warning(
+                    f'Waiting for IMU mounting TF: {error}',
+                    throttle_duration_sec=5.0,
+                )
+                return
+            tr, rot = mounting.translation, mounting.rotation
+            translation = (tr.x, tr.y, tr.z)
+            mounting_rotation = (rot.x, rot.y, rot.z, rot.w)
+
+        try:
+            # ESKF uses 6-axis raw IMU only; pass identity orientation to the mounting compensator.
+            converted = self.imu_mounting.update(
+                t,
+                a,
+                w,
+                (0.0, 0.0, 0.0, 1.0),
+                translation,
+                mounting_rotation,
+            )
+        except ValueError as error:
+            self.get_logger().warning(
+                f'Ignoring invalid IMU mounting sample: {error}',
+                throttle_duration_sec=5.0,
+            )
+            return
+        if converted is None:
+            return
+        a_base, w_base, _ = converted
+
+        if not self.ekf.predict_imu(t, a_base, w_base):
+            return
+        self._last_gyro_corr = np.array(w_base, dtype=float) - self.ekf.bg
         self._publish_state(msg.header.stamp, self._last_gyro_corr, publish_orientation=True)
 
     def flow_callback(self, msg: Odometry) -> None:

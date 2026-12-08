@@ -44,6 +44,17 @@ def resource_paths():
     return [AppendEnvironmentVariable('GZ_SIM_RESOURCE_PATH', os.path.dirname(
                 get_package_share_directory(p))) for p in ('hornet_sim', 'assembly_software_test')]
 
+def get_camera_bridges() -> list[str]:
+    positions = ['left', 'right', 'bottom']
+    info_bridges = [
+        f'/model/hornet/camera/{position}/camera_info@sensor_msgs/msg/CameraInfo[gz.msgs.CameraInfo'
+        for position in positions
+    ]
+    image_bridges = [
+        f'/model/hornet/camera/{position}@sensor_msgs/msg/Image[gz.msgs.Image'
+        for position in positions
+    ]
+    return info_bridges + image_bridges
 
 def robot_nodes(x='0', y='0', z='-1.0', yaw='0'):
     """Spawn Hornet plus its robot_state_publisher and bridges (Gazebo may already run).
@@ -51,7 +62,8 @@ def robot_nodes(x='0', y='0', z='-1.0', yaw='0'):
 
     Used by hornet_pool.launch.py and by sauvc_world's sauvc.launch.py (robot:=hornet).
     Topics: thrust in N on /hornet/thruster1..8/cmd_thrust, ground truth on
-    /model/hornet/odometry, IMU on /sensors/imu (frame imu_link).
+    /model/hornet/odometry, IMU on /sensors/imu (frame imu_link), magnetometer on
+    /sensors/magnetic_field (tesla, frame mag_link).
     """
     from launch_ros.actions import Node
 
@@ -64,16 +76,40 @@ def robot_nodes(x='0', y='0', z='-1.0', yaw='0'):
                         '-topic', 'robot_description',
                         '-x', str(x), '-y', str(y), '-z', str(z), '-Y', str(yaw)],
              output='screen'),
-        Node(package='ros_gz_bridge', executable='parameter_bridge', name='hornet_bridge',
-             arguments=['/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
-                        '/model/hornet/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry',
-                        '/model/hornet/imu@sensor_msgs/msg/Imu[gz.msgs.IMU']
-             # ROS -> Gazebo thrust commands (N): /hornet/thrusterN/cmd_thrust
-             + [f'/model/hornet/joint/thruster{n}_joint/cmd_thrust@std_msgs/msg/Float64]gz.msgs.Double'
-                for n in range(1, 9)],
-             remappings=[(f'/model/hornet/joint/thruster{n}_joint/cmd_thrust',
-                          f'/hornet/thruster{n}/cmd_thrust') for n in range(1, 9)]
-             # Same topic name as the real IMU driver, so PNL's pipeline runs unchanged.
-             + [('/model/hornet/imu', '/sensors/imu')],
-             output='screen'),
+        Node(
+            package='ros_gz_bridge',
+            executable='parameter_bridge',
+            name='hornet_bridge',
+            arguments=[
+                '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock',
+                '/model/hornet/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry',
+                '/model/hornet/imu@sensor_msgs/msg/Imu[gz.msgs.IMU',
+                '/model/hornet/magnetometer@sensor_msgs/msg/MagneticField[gz.msgs.Magnetometer',
+            ]
+            # ROS -> Gazebo thrust commands (N): /hornet/thrusterN/cmd_thrust
+            + [
+                f'/model/hornet/joint/thruster{n}_joint/cmd_thrust@std_msgs/msg/Float64]gz.msgs.Double'
+                for n in range(1, 9)
+            ]
+            # Camera bridges.
+            # Depth sensor publishing is handled by plugin,
+            # so no bridge for it defined here. See xacro
+            + get_camera_bridges(),
+            remappings=[
+                (
+                    f'/model/hornet/joint/thruster{n}_joint/cmd_thrust',
+                    f'/hornet/thruster{n}/cmd_thrust'
+                )
+                for n in range(1, 9)
+            ]
+            + [
+                # Same topic name as the real IMU driver, so PNL's pipeline runs unchanged.
+                ('/model/hornet/imu', '/sensors/imu'),
+            ],
+            output='screen'
+        ),
+        # Gazebo's magnetometer is in gauss; this republishes it in tesla on
+        # /sensors/magnetic_field, where PL's imu_localization_node subscribes.
+        Node(package='hornet_sim', executable='mag_gauss_to_tesla.py',
+             parameters=[{'use_sim_time': True}], output='screen'),
     ]

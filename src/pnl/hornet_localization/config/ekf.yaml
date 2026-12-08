@@ -27,5 +27,6 @@ ekf_localization_node:
     accel_noise_std: 0.25
     gyro_noise_std: 0.015
     gyro_bias_rw_std: 1.0e-4
+    gravity_mps2: 9.81
     hold_vertical_zero: true         # automatically disabled when use_depth is true
     max_flow_var: 25.0
