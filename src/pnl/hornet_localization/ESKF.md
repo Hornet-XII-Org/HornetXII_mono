@@ -4,7 +4,7 @@ This work builds on the ROS localization framework by **Nix Koh** and **Dao Quan
 
 ---
 
-## 1. Introduction to the ESKF
+## 1. Introduction
 
 **ESKF** stands for **Error-State Kalman Filter** (`QuaternionEkfEstimator` in `hornet_localization/ekf_estimator.py`).
 
