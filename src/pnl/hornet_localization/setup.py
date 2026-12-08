@@ -31,6 +31,14 @@ setup(
         'console_scripts': [
             'ekf_localization_node = hornet_localization.ekf_localization_node:main',
             'sim_imu_adapter_node = hornet_localization.sim_imu_adapter_node:main',
+            'imu_localization_node = '
+            'hornet_localization.imu_localization_node:main',
+            'yaw_aligner_node = '
+            'hornet_localization.yaw_aligner_node:main',
+            'sim_imu_adapter_node = '
+            'hornet_localization.sim_imu_adapter_node:main',
+            'bad_localization = '
+            'hornet_localization.bad_localization:main',
         ],
     },
 )

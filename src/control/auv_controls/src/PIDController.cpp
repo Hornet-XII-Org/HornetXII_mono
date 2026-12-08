@@ -37,8 +37,8 @@ public:
     PIDController() : Node("PIDController")
     {     
         this->param_subscriber = std::make_shared<rclcpp::ParameterEventHandler>(this);
-
-        this->declare_parameter("control_mode", "reference");        
+        
+        this->declare_parameter("control_mode", "reference");
         this->declare_parameter("state_topic", STATE_TOPIC);
         this->declare_parameter("accept_cmd_vel", true);
         this->declare_parameter("state_timeout", 0.5);
@@ -251,16 +251,12 @@ public:
     //Twist control, scuffed HAHAHAHA
     void cmdCallback(const geometry_msgs::msg::Twist::ConstSharedPtr msg)
     {    
-        if (!this->get_parameter("accept_cmd_vel").as_bool() || active_goal ||
-            !std::isfinite(msg->linear.x) || !std::isfinite(msg->linear.y) ||
-            !std::isfinite(msg->linear.z) || !std::isfinite(msg->angular.z)) { return; }
         last_command = std::chrono::steady_clock::now();
-        if (this->get_parameter("control_mode").as_string() == "direct")
-        {
-            commandForce(msg->linear.x * 5, msg->linear.y * 5, msg->linear.z * 10, msg->angular.z * 0.2);
-            return; 
-        }
-        //reference mode control TODO     
+        // if (this->get_parameter("control_mode").as_string() == "direct")
+        // {
+        commandForceXY(msg->linear.x * 5, msg->linear.y * 5, msg->angular.z * 5);
+            // return; 
+        // }        
     }
 
     /*
@@ -278,8 +274,8 @@ public:
             return;
         }
         last_state = std::chrono::steady_clock::now();
-        if (this->get_parameter("control_mode").as_string() == "direct")
-            return;
+        // if (this->get_parameter("control_mode").as_string() == "direct")
+            // return;
 
         double currentStamp = msg->header.stamp.sec + msg->header.stamp.nanosec/(1e9);
         //big jump in time, let the next time loop
@@ -348,7 +344,7 @@ public:
         }
         zEffort += this->get_parameter("heave_feedforward").as_double();
 
-        commandForce(forwardEffort, leftEffort, zEffort, yawEffort);
+        commandForceZ(zEffort);
 
         // handle active actions
         if (this->active_goal != nullptr) {
@@ -394,6 +390,35 @@ public:
         publishThrust(2, allocation(2));
         publishThrust(3, allocation(3));
         
+        //thruster5 to thruster8
+        publishThrust(4, individualZEffort);
+        publishThrust(5, individualZEffort);
+        publishThrust(6, individualZEffort);
+        publishThrust(7, individualZEffort);
+    }
+
+    void commandForceXY(float x, float y, float yaw) {
+        Eigen::VectorXd effort(3);
+        effort << x, y, yaw;
+
+        std::vector<double> tamInvValues;
+        this->get_parameter("tam_inv", tamInvValues);
+        if (tamInvValues.size() != 12) { return; }
+        Eigen::Map<Eigen::Matrix<double, 4, 3, Eigen::RowMajor>> tamInverse(tamInvValues.data());
+
+        Eigen::VectorXd allocation(4);
+        allocation = tamInverse * effort;        
+        
+        //thruster1 to thruster4
+        publishThrust(0, allocation(0));
+        publishThrust(1, allocation(1));
+        publishThrust(2, allocation(2));
+        publishThrust(3, allocation(3));
+    }
+
+    void commandForceZ(float z) {
+        double individualZEffort = -z/4;
+
         //thruster5 to thruster8
         publishThrust(4, individualZEffort);
         publishThrust(5, individualZEffort);
