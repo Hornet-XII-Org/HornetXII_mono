@@ -1,0 +1,31 @@
+ekf_localization_node:
+  ros__parameters:
+    # Sensor input topics
+    imu_topic: /sensors/imu
+    flow_topic: /bottom/flow/odometry
+    magnetic_field_topic: /sensors/magnetic_field
+    depth_topic: /sensors/depth
+
+    # Localization output topics
+    odometry_topic: /localization/odometry
+    orientation_topic: /bottom/orientation
+    publish_bottom_orientation: true
+
+    # Coordinate frames
+    map_frame: map
+    odom_frame: odom
+    base_frame: base_link
+
+    # Optional external sensors (flip to true once hardware driver is calibrated)
+    use_mag: false
+    mag_yaw_noise_std: 0.08
+    use_depth: false                 # PointStamped with point.z = positive-down metres
+    depth_noise_std: 0.05
+    depth_relative_to_start: true
+
+    # IMU process noise & vertical lock
+    accel_noise_std: 0.25
+    gyro_noise_std: 0.015
+    gyro_bias_rw_std: 1.0e-4
+    hold_vertical_zero: true         # automatically disabled when use_depth is true
+    max_flow_var: 25.0
