@@ -35,6 +35,8 @@ setup(
             'hornet_localization.yaw_aligner_node:main',
             'sim_imu_adapter_node = '
             'hornet_localization.sim_imu_adapter_node:main',
+            'bad_localization = '
+            'hornet_localization.bad_localization:main',
         ],
     },
 )
