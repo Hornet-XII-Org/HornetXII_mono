@@ -1,14 +1,15 @@
 """ROS 2 node running the 12-state Quaternion ESKF on IMU + optical flow (+ optional mag/depth)."""
 
+import math
 from typing import Optional
 import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from geometry_msgs.msg import PointStamped, PoseWithCovarianceStamped, TransformStamped
+from geometry_msgs.msg import PoseWithCovarianceStamped, TransformStamped
 from nav_msgs.msg import Odometry
-from sensor_msgs.msg import Imu, MagneticField
+from sensor_msgs.msg import FluidPressure, Imu, MagneticField
 from tf2_ros import Buffer, TransformBroadcaster, TransformException, TransformListener
 
 from hornet_localization.ekf_estimator import QuaternionEkfEstimator, quat_to_rot
@@ -17,6 +18,40 @@ from hornet_localization.imu_mounting import ImuMountingCompensator
 
 def stamp_to_sec(stamp) -> float:
     return float(stamp.sec) + float(stamp.nanosec) * 1.0e-9
+
+
+def pressure_to_depth_m(
+    fluid_pressure_pa: float,
+    surface_pressure_pa: float = 101325.0,
+    pa_per_meter: float = 9806.38,
+) -> Optional[float]:
+    """Convert absolute fluid pressure (Pa) to positive-down depth in metres."""
+    if not (
+        math.isfinite(fluid_pressure_pa)
+        and math.isfinite(surface_pressure_pa)
+        and math.isfinite(pa_per_meter)
+        and pa_per_meter > 0.0
+    ):
+        return None
+    return (float(fluid_pressure_pa) - float(surface_pressure_pa)) / float(pa_per_meter)
+
+
+def pressure_variance_to_depth_var_m2(
+    pressure_variance_pa2: float,
+    depth_noise_std_m: float,
+    pa_per_meter: float = 9806.38,
+) -> float:
+    """Convert FluidPressure variance (Pa^2) to depth variance (m^2) with configured floor."""
+    floor_var = float(depth_noise_std_m) ** 2
+    if (
+        math.isfinite(pressure_variance_pa2)
+        and pressure_variance_pa2 > 0.0
+        and math.isfinite(pa_per_meter)
+        and pa_per_meter > 0.0
+    ):
+        msg_var = float(pressure_variance_pa2) / (float(pa_per_meter) ** 2)
+        return max(floor_var, msg_var)
+    return floor_var
 
 
 def sanitize_flow_covariance(
@@ -91,6 +126,8 @@ class EkfLocalizationNode(Node):
         self.declare_parameter('use_depth', False)
         self.declare_parameter('depth_noise_std', 0.05)
         self.declare_parameter('depth_relative_to_start', True)
+        self.declare_parameter('surface_pressure_pa', 101325.0)
+        self.declare_parameter('pressure_pa_per_meter', 9806.38)
 
         self.declare_parameter('map_frame', 'map')
         self.declare_parameter('odom_frame', 'odom')
@@ -107,6 +144,9 @@ class EkfLocalizationNode(Node):
         self.base_frame = self.get_parameter('base_frame').value
         self.use_mag = bool(self.get_parameter('use_mag').value)
         self.use_depth = bool(self.get_parameter('use_depth').value)
+        self.depth_noise_std = float(self.get_parameter('depth_noise_std').value)
+        self.surface_pressure_pa = float(self.get_parameter('surface_pressure_pa').value)
+        self.pressure_pa_per_meter = float(self.get_parameter('pressure_pa_per_meter').value)
         self.publish_bottom_orientation = bool(
             self.get_parameter('publish_bottom_orientation').value
         )
@@ -125,7 +165,7 @@ class EkfLocalizationNode(Node):
             gyro_bias_rw_std=float(self.get_parameter('gyro_bias_rw_std').value),
             mag_yaw_noise_std=float(self.get_parameter('mag_yaw_noise_std').value),
             use_mag=self.use_mag,
-            depth_noise_std=float(self.get_parameter('depth_noise_std').value),
+            depth_noise_std=self.depth_noise_std,
             depth_relative_to_start=bool(
                 self.get_parameter('depth_relative_to_start').value
             ),
@@ -168,7 +208,7 @@ class EkfLocalizationNode(Node):
             )
         if self.use_depth:
             self.create_subscription(
-                PointStamped,
+                FluidPressure,
                 self.get_parameter('depth_topic').value,
                 self.depth_callback,
                 qos_profile_sensor_data,
@@ -258,10 +298,22 @@ class EkfLocalizationNode(Node):
         if self.ekf.update_mag(t, m):
             self._publish_state(msg.header.stamp, self._last_gyro_corr, publish_orientation=False)
 
-    def depth_callback(self, msg: PointStamped) -> None:
-        """Fuse /sensors/depth (PointStamped with point.z = positive-down metres)."""
+    def depth_callback(self, msg: FluidPressure) -> None:
+        """Fuse sea-pressure depth (sensor_msgs/FluidPressure in Pa)."""
+        depth_down_m = pressure_to_depth_m(
+            msg.fluid_pressure,
+            self.surface_pressure_pa,
+            self.pressure_pa_per_meter,
+        )
+        if depth_down_m is None:
+            return
+        depth_var_m2 = pressure_variance_to_depth_var_m2(
+            msg.variance,
+            self.depth_noise_std,
+            self.pressure_pa_per_meter,
+        )
         t = stamp_to_sec(msg.header.stamp)
-        if self.ekf.update_depth(t, float(msg.point.z)):
+        if self.ekf.update_depth(t, depth_down_m, depth_var_m2=depth_var_m2):
             self._publish_state(msg.header.stamp, self._last_gyro_corr, publish_orientation=False)
 
     def _publish_state(self, stamp, gyro_corr: np.ndarray, publish_orientation: bool) -> None:

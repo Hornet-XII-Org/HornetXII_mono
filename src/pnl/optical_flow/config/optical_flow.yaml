@@ -29,9 +29,9 @@ optical_flow_node:
     max_pending_images: 5
     input_reliable: false
     opencv_threads: 0
-    min_tracks: 12
+    min_tracks: 8
     min_inlier_ratio: 0.6
-    residual_threshold_m: 0.025
+    residual_threshold_m: 0.01
     pixel_noise_px: 0.5
     velocity_noise_mps: 0.03
     focal_relative_std: 0.01

@@ -1,0 +1,25 @@
+%YAML:1.0
+---
+# Local Gazebo Hornet downward camera matching the unobstructed sim mount
+# (parent=base_link, xyz=[0.15, 0.0, -0.165], rpy=[0, pi/2, 0] in hornet.urdf.xacro).
+calibrated: 1
+extrinsics_calibrated: 1
+image_width: 640
+image_height: 480
+camera_frame: hornet/camera_bottom_link/underwater_camera
+body_frame: base_link
+rectified_camera_matrix: !!opencv-matrix
+   rows: 3
+   cols: 3
+   dt: d
+   data: [552.467041015625, 0., 320., 0., 552.4670791625977, 240., 0., 0., 1.]
+camera_to_body_quaternion_xyzw: !!opencv-matrix
+   rows: 4
+   cols: 1
+   dt: d
+   data: [0.7071067811865476, -0.7071067811865476, 0., 0.]
+camera_position_body_m: !!opencv-matrix
+   rows: 3
+   cols: 1
+   dt: d
+   data: [0.15, 0.0, -0.165]

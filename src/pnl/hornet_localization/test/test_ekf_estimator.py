@@ -14,6 +14,8 @@ from hornet_localization.ekf_estimator import (
 )
 from hornet_localization.ekf_localization_node import (
     orientation_covariance_rpy,
+    pressure_to_depth_m,
+    pressure_variance_to_depth_var_m2,
     sanitize_flow_covariance,
 )
 
@@ -341,3 +343,22 @@ def test_orientation_covariance_cap_prevents_flow_deadlock():
     assert ekf.v[0] == pytest.approx(0.2, abs=0.01)
     assert ekf.v[1] == pytest.approx(0.0, abs=0.01)
     assert ekf.P[6, 6] < 1e-3
+
+
+def test_fluid_pressure_conversion_and_variance():
+    """Verify Pa -> positive-down depth and variance conversion with configured floor."""
+    # Surface pressure -> 0 m; 1.0 m below surface -> ~1.0 m
+    assert pressure_to_depth_m(101325.0) == pytest.approx(0.0, abs=1e-9)
+    assert pressure_to_depth_m(101325.0 + 9806.38 * 1.25) == pytest.approx(1.25, abs=1e-9)
+    assert pressure_to_depth_m(float('nan')) is None
+    assert pressure_to_depth_m(105000.0, pa_per_meter=0.0) is None
+
+    # Small sensor variance uses configured depth_noise_std^2 floor
+    assert pressure_variance_to_depth_var_m2(20.0 ** 2, depth_noise_std_m=0.05) == pytest.approx(0.0025)
+    # Unknown/negative variance uses configured floor
+    assert pressure_variance_to_depth_var_m2(0.0, depth_noise_std_m=0.05) == pytest.approx(0.0025)
+    assert pressure_variance_to_depth_var_m2(-1.0, depth_noise_std_m=0.05) == pytest.approx(0.0025)
+    # Large sensor variance (e.g. BlueROV 3 kPa) overrides smaller floor
+    assert pressure_variance_to_depth_var_m2(3000.0 ** 2, depth_noise_std_m=0.05) == pytest.approx(
+        (3000.0 / 9806.38) ** 2, rel=1e-6
+    )

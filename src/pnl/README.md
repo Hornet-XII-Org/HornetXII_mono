@@ -65,8 +65,8 @@ Avoid breaking shared ROS topic and TF contracts without coordinating first.
 | --- | --- | --- | --- |
 | Input | `/sensors/imu` | `sensor_msgs/msg/Imu` | Body-frame accel & gyro (`base_link` axes; `sim_imu_adapter_node` converts Gazebo axes when `use_sim:=true`) |
 | Input | `/bottom/flow/odometry` | `nav_msgs/msg/Odometry` | Body-frame XY velocity + covariance from `optical_flow_node` |
-| Optional input | `/sensors/magnetic_field` | `sensor_msgs/msg/MagneticField` | Calibrated `base_link` field; enabled by `use_mag: true` in `config/ekf.yaml` |
-| Optional input | `/sensors/depth` | `geometry_msgs/msg/PointStamped` | `point.z` = positive-down metres; enabled by `use_depth: true` in `config/ekf.yaml` |
+| Input | `/sensors/magnetic_field` | `sensor_msgs/msg/MagneticField` | Body magnetic field in tesla (`use_mag: true` by default in `config/ekf.yaml`) |
+| Input | `/sensors/depth` | `sensor_msgs/msg/FluidPressure` | Sea pressure in Pa (`use_depth: true` by default; `use_sim:=true` selects `/model/hornet/depth` or `/model/bluerov2/depth`) |
 | Internal | `/bottom/orientation` | `geometry_msgs/msg/PoseWithCovarianceStamped` | Published by `ekf_localization_node` to `optical_flow_node` for rotation compensation & grid projection |
 | Output | `/localization/odometry` | `nav_msgs/msg/Odometry` | Filtered pose in `odom` and linear/angular velocity in `base_link` |
 
@@ -114,13 +114,16 @@ metric/contract checks (14 suites/tests total: 10 in `hornet_localization` + 4 i
 Run ESKF localization and optical flow with `HornetXII_mono/install/setup.bash`
 sourced in each terminal:
 
-**Terminal 1 — ESKF localization:**
+**Terminal 1 — ESKF localization (IMU + FluidPressure depth + magnetometer enabled by default):**
 ```bash
-# Real hardware:
+# Real hardware (uses /sensors/imu, /sensors/magnetic_field, /sensors/depth):
 ros2 launch hornet_localization ekf_localization.launch.py
 
-# Gazebo simulation (starts sim_imu_adapter_node and sets use_sim_time:=true):
+# Gazebo simulation — Hornet (uses imu_link TF, 50 Hz magnetometer, 60 Hz /model/hornet/depth):
 ros2 launch hornet_localization ekf_localization.launch.py use_sim:=true
+
+# Gazebo simulation — BlueROV2 (starts sim_imu_adapter_node + /model/bluerov2/depth; no mag):
+ros2 launch hornet_localization ekf_localization.launch.py use_sim:=true robot:=bluerov2
 ```
 
 **Terminal 2 — Optical flow + grid height (`optical_flow` package):**
@@ -155,9 +158,9 @@ Legacy baseline files (Madgwick config, `imu_localization_node.py`,
 - Without an external absolute position reference (e.g., USBL or surveyed
   landmarks), integrated horizontal `(x, y)` position still accumulates slow
   odometry drift over long trajectories.
-- Magnetometer fusion (`use_mag`) and pressure depth fusion (`use_depth`) are
-  disabled by default in `config/ekf.yaml` until hardware sensors/drivers are
-  calibrated and verified on `/sensors/magnetic_field` and `/sensors/depth`.
+- Magnetometer (`use_mag: true`) and `FluidPressure` depth (`use_depth: true`)
+  are enabled by default in `config/ekf.yaml` (override with `use_mag:=false` or
+  `use_depth:=false` if a sensor driver is offline or uncalibrated on hardware).
 - Optical flow requires a measured rectified `calibration_file` (default
   `../optical_flow/config/bottom_camera.yaml` is a placeholder).
 - IMU measurements are assumed aligned with `base_link` axes on real hardware.

@@ -18,7 +18,7 @@ A standard Extended Kalman Filter adds corrections directly onto its full state 
   - **6-axis IMU (`/sensors/imu`):** body-frame linear acceleration (including gravity) and angular velocity at high rate (~100 Hz).
   - **Bottom-camera metric optical flow (`/bottom/flow/odometry`):** body-frame horizontal velocity `(vx, vy)` and measurement covariance from `optical_flow_node`.
   - **Optional magnetometer (`/sensors/magnetic_field`):** body-frame magnetic field vector (enabled with `use_mag: true`).
-  - **Optional pressure depth (`/sensors/depth`):** positive-down depth in metres (enabled with `use_depth: true`).
+  - **Optional pressure depth (`/sensors/depth` or `/model/hornet/depth`):** sea pressure in Pa (`sensor_msgs/msg/FluidPressure`, enabled with `use_depth: true`).
 - **Outputs:**
   - **`/localization/odometry` (`nav_msgs/Odometry`):** estimated pose in `odom`, `base_link` linear/angular velocity, and pose/velocity covariances.
   - **Dynamic TF (`odom -> base_link`):** updated vehicle transform.
@@ -74,12 +74,14 @@ All ESKF parameters live in [`config/ekf.yaml`](config/ekf.yaml), and optical-fl
 | `ekf.yaml` | `accel_noise_std` | `0.25` | IMU velocity process noise (`Q`). **Higher** = reacts faster to quick speed changes, passes slightly more flow noise; **lower** = smoother velocity, slower response during sudden thrust |
 | `ekf.yaml` | `gyro_noise_std` | `0.015` | Attitude process noise (`Q`). Controls how quickly roll/pitch (and yaw if `use_mag`) uncertainty grows and how strongly measurements pull orientation |
 | `ekf.yaml` | `gyro_bias_rw_std` | `1.0e-4` | Gyro bias adaptation speed. **Higher** = tracks temperature/bias drift faster; **lower** = steadier attitude when stationary |
-| `ekf.yaml` | `use_mag` | `false` | Enables `/sensors/magnetic_field` fusion once hard/soft-iron calibrated |
+| `ekf.yaml` | `use_mag` | `true` | Enables `/sensors/magnetic_field` fusion (auto-disabled for `robot:=bluerov2` in sim) |
 | `ekf.yaml` | `mag_yaw_noise_std` | `0.08` | Compass trust (`~4.6°` default). **Raise** (`0.15–0.25`) if thruster currents pull magnetometer readings; **lower** (`0.04–0.06`) if compass is very clean |
-| `ekf.yaml` | `use_depth` | `false` | Enables `/sensors/depth` fusion (`PointStamped` with `point.z` positive-down m); automatically unlocks `p_z` and `v_z` |
-| `ekf.yaml` | `depth_noise_std` | `0.05` | Pressure depth noise std (m). Raise under wave/thruster surface pressure ripple |
+| `ekf.yaml` | `use_depth` | `true` | Enables `FluidPressure` depth fusion (`depth_topic`, Pa -> positive-down m); automatically unlocks `p_z` and `v_z` |
+| `ekf.yaml` | `depth_noise_std` | `0.05` | Minimum depth noise floor (m); message variance is used if larger |
 | `ekf.yaml` | `depth_relative_to_start` | `true` | `true`: sets startup depth as `p_z = 0`; `false`: uses `p_z = -depth` below water surface |
-| `ekf.yaml` | `hold_vertical_zero` | `true` | Clamps `p_z = v_z = 0` when no depth sensor is fused |
+| `ekf.yaml` | `surface_pressure_pa` | `101325.0` | Water-surface atmospheric reference pressure in Pa |
+| `ekf.yaml` | `pressure_pa_per_meter` | `9806.38` | Hydrostatic pressure gradient in Pa/m (`rho * g`) |
+| `ekf.yaml` | `hold_vertical_zero` | `false` | Clamps `p_z = v_z = 0` when set `true` and `use_depth: false` |
 | `ekf.yaml` | `max_flow_var` | `25.0` | Safety gate rejecting badly degraded horizontal optical flow messages |
 | `optical_flow.yaml` | `velocity_noise_mps` | `0.03` | Minimum optical-flow velocity noise floor. Raise on murky/sparse real pool bottoms to keep EKF smooth |
 | `optical_flow.yaml` | `min_height_std_m` | `0.06` | Minimum floor-height uncertainty propagated into optical-flow covariance |

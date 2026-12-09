@@ -21,6 +21,14 @@ def module(name, **attrs):
     return result
 
 
+def pressure_message(t=1, sec_ns=0, pressure_pa=101325.0, variance_pa2=0.0):
+    return NS(
+        header=NS(stamp=NS(sec=t, nanosec=sec_ns)),
+        fluid_pressure=pressure_pa,
+        variance=variance_pa2,
+    )
+
+
 def vector(x=0, y=0, z=0):
     return NS(x=x, y=y, z=z)
 
@@ -74,12 +82,16 @@ class CallbackTests(unittest.TestCase):
             'geometry_msgs': module('geometry_msgs'),
             'geometry_msgs.msg': module(
                 'geometry_msgs.msg',
-                PointStamped=object,
                 PoseWithCovarianceStamped=object,
                 TransformStamped=object,
             ),
             'sensor_msgs': module('sensor_msgs'),
-            'sensor_msgs.msg': module('sensor_msgs.msg', Imu=object, MagneticField=object),
+            'sensor_msgs.msg': module(
+                'sensor_msgs.msg',
+                FluidPressure=object,
+                Imu=object,
+                MagneticField=object,
+            ),
             'nav_msgs': module('nav_msgs'),
             'nav_msgs.msg': module('nav_msgs.msg', Odometry=object),
             'tf2_ros': module('tf2_ros',
@@ -99,8 +111,12 @@ class CallbackTests(unittest.TestCase):
         self.node.base_frame = 'base_link'
         self.node.tf_buffer = NS(lookup_transform=Mock(return_value=mounting()))
         self.node.imu_mounting = ImuMountingCompensator()
+        self.node.surface_pressure_pa = 101325.0
+        self.node.pressure_pa_per_meter = 9806.38
+        self.node.depth_noise_std = 0.05
         self.node.ekf = NS(
             predict_imu=Mock(return_value=True),
+            update_depth=Mock(return_value=True),
             bg=np.zeros(3, dtype=float),
         )
         self.node._last_gyro_corr = np.zeros(3, dtype=float)
@@ -184,6 +200,22 @@ class CallbackTests(unittest.TestCase):
         self.node.imu_callback(msg)
         self.node.ekf.predict_imu.assert_called_once_with(
             1.1, (0.0, 0.0, 9.8), (0.0, 0.0, 2.0))
+
+    def test_depth_callback_converts_fluid_pressure_and_respects_variance(self):
+        # Hornet-like small variance (20 Pa std) clamps to depth_noise_std^2 = 0.0025
+        self.node.depth_callback(
+            pressure_message(t=2, sec_ns=500000000, pressure_pa=101325.0 + 9806.38 * 1.5, variance_pa2=400.0)
+        )
+        t_call, depth_call = self.node.ekf.update_depth.call_args.args
+        self.assertAlmostEqual(t_call, 2.5)
+        self.assertAlmostEqual(depth_call, 1.5)
+        self.assertAlmostEqual(self.node.ekf.update_depth.call_args.kwargs['depth_var_m2'], 0.0025)
+        self.node._publish_state.assert_called_once()
+
+    def test_depth_callback_ignores_non_finite_fluid_pressure(self):
+        self.node.depth_callback(pressure_message(t=2, pressure_pa=float('nan')))
+        self.node.ekf.update_depth.assert_not_called()
+        self.node._publish_state.assert_not_called()
 
 
 if __name__ == '__main__':

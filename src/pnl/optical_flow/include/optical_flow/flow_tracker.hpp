@@ -96,18 +96,10 @@ private:
         result.displacement = {dx[dx.size()/2], dy[dy.size()/2]};
       }
     }
-    // Retain accepted tracks to avoid corners jumping around every frame.
-    points_ = result.to.size() >= 8 ? result.to : std::vector<cv::Point2f>{};
-    if (points_.size() < 150) {
-      cv::Mat mask(gray.size(), CV_8UC1, cv::Scalar(255));
-      for (const auto & p : points_) {
-        cv::circle(mask, p, 12, cv::Scalar(0), -1);
-      }
-      std::vector<cv::Point2f> fresh;
-      cv::goodFeaturesToTrack(gray, fresh, 300 - static_cast<int>(points_.size()),
-        0.01, 12.0, mask, 7, false);
-      points_.insert(points_.end(), fresh.begin(), fresh.end());
-    }
+    // Detect fresh 2D corners every frame instead of recycling tracked points
+    // across frames, preventing points from drifting onto 1D edges/lines.
+    points_.clear();
+    cv::goodFeaturesToTrack(gray, points_, 150, 0.05, 12.0, cv::noArray(), 7, false);
     result.corners = points_;
     gray.copyTo(previous_);
     return result;

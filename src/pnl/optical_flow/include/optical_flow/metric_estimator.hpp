@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <numeric>
 #include <vector>
 #include "optical_flow/bottom_calibration.hpp"
@@ -82,6 +83,25 @@ inline cv::Vec2d meanDisplacement(const std::vector<cv::Vec2d> & d,
   return sum / static_cast<double>(indices.size());
 }
 
+inline cv::Vec2d medianDisplacement(const std::vector<cv::Vec2d> & d,
+  const std::vector<size_t> & indices)
+{
+  auto axis_median = [&](int axis) {
+      std::vector<double> vals;
+      vals.reserve(indices.size());
+      for (const auto i : indices) {vals.push_back(d[i][axis]);}
+      const size_t n = vals.size();
+      std::nth_element(vals.begin(), vals.begin() + n / 2, vals.end());
+      double med = vals[n / 2];
+      if (n % 2 == 0) {
+        const auto max_lower = std::max_element(vals.begin(), vals.begin() + n / 2);
+        med = 0.5 * (med + *max_lower);
+      }
+      return med;
+    };
+  return {axis_median(0), axis_median(1)};
+}
+
 inline MetricEstimate estimateMetric(const std::vector<cv::Point2f> & from,
   const std::vector<cv::Point2f> & to, double dt, const Orientation & o0,
   const Orientation & o1, double body_height, const BottomCalibration & calibration,
@@ -126,7 +146,7 @@ inline MetricEstimate estimateMetric(const std::vector<cv::Point2f> & from,
   }
   for (int iteration = 0; iteration < 3; ++iteration) {
     if (keep.empty()) {throw std::runtime_error("No floor-motion consensus");}
-    const auto centre = meanDisplacement(d, keep);
+    const auto centre = medianDisplacement(d, keep);
     keep.clear();
     for (size_t i = 0; i < d.size(); ++i) {
       if (cv::norm(d[i]-centre) < threshold) {keep.push_back(i);}
@@ -151,7 +171,7 @@ inline MetricEstimate estimateMetric(const std::vector<cv::Point2f> & from,
   if (eigenvalues[1] < 25) {
     throw std::runtime_error("Features lack two-dimensional spatial support");
   }
-  const auto centre = meanDisplacement(d, keep);
+  const auto centre = medianDisplacement(d, keep);
   if (cv::norm(centre)/dt > settings.max_speed_mps) {
     throw std::runtime_error("Metric speed exceeds configured physical limit");
   }
@@ -167,8 +187,9 @@ inline MetricEstimate estimateMetric(const std::vector<cv::Point2f> & from,
     std::min(calibration.k(0, 0), calibration.k(1, 1));
   covariance += cv::Matx22d::eye()*(2*pixel_scale*pixel_scale/keep.size());
   // Numerical propagation: systematic calibration/scale errors do not shrink with N.
+  const auto base = meanDisplacement(d, keep);
   const auto add_variance = [&](const cv::Vec2d & shifted, double epsilon, double variance) {
-      const auto jac = (shifted-centre)/epsilon;
+      const auto jac = (shifted-base)/epsilon;
       covariance += (jac*jac.t())*variance;
     };
   const auto mean_for = [&](const BottomCalibration & c, const cv::Matx33d & a,
