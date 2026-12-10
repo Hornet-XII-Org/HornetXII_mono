@@ -28,7 +28,7 @@ def test_ros_field_mapping_without_claiming_ros_runtime():
 def test_scalar_metadata_keeps_units_invalid_depth_raw_and_provenance():
     from hornet_can.ros_node import scalar_metadata
     event = {'id': 0x20, 'decoded': {'depth_m': None, 't_us': 9}, 'data': 'ffff09000000',
-             'protocol_provenance': 'supplied v0.8; running firmware unverified',
+             'protocol_provenance': 'supplied v0.9; running firmware unverified',
              'host_wall_ns': 123, 'receive_monotonic': 4.}
     decoded = json.loads(scalar_metadata(event))
     assert decoded['decoded']['depth_m'] is None

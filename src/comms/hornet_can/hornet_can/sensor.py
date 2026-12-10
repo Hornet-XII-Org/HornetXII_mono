@@ -1,4 +1,4 @@
-"""Bounded supplied-v0.8 IMU reassembly. No acquisition-to-host clock mapping."""
+"""Bounded supplied-v0.9 IMU reassembly. No acquisition-to-host clock mapping."""
 from collections import Counter, OrderedDict
 import math
 import struct

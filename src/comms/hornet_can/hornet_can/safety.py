@@ -1,6 +1,7 @@
 """Fail-closed command state machine. Physical TX intentionally unsupported."""
 import math
-from .core import encode_forces
+from .core import encode_pwm
+from .thrust_map import T200ThrustMap
 
 
 class Safety:
@@ -17,8 +18,20 @@ class Safety:
         self.first_complete_time = None
         self.zero_attempted = False
         self.permitted = False
+        self.mapper = None
+        self.mapping_status = dict(valid=False, pwm_us=[1500]*8, requested_n=None, saturated=False)
         try:
-            encode_forces(0, [0]*8, self.config.get('thrust_ids', []), self.config.get('thrust_limits_n', []))
+            encode_pwm(0, [1500]*8, self.config.get('thrust_ids', []))
+            if self.config.get('thrust_ids') != [0x10,0x11,0x12]:
+                raise ValueError('v0.9 requires fixed A/B/C IDs')
+            limits = self.config.get('thrust_limits_n', [])
+            if len(limits) != 8 or any(type(v) not in (int,float) or not math.isfinite(v) or v <= 0 for v in limits):
+                raise ValueError('eight actual force limits required')
+            self.signs = self.config.get('thrust_signs', [1]*8)
+            if len(self.signs) != 8 or any(type(v) is not int or v not in (-1,1) for v in self.signs):
+                raise ValueError('eight signs +1/-1 required')
+            self.mapper = T200ThrustMap(self.config.get('thruster_voltage_v'),
+                self.config.get('pwm_min_us', 1400), self.config.get('pwm_max_us', 1600))
             timeout = self.config.get('command_timeout_s', .1)
             skew = self.config.get('max_skew_s', .02)
             period = self.config.get('command_period_s', .02)
@@ -49,11 +62,12 @@ class Safety:
     def fault(self, reason):
         self.state = 'FAULT'
         self.reason = str(reason)
+        self._neutral()
 
     def update(self, channel, value, now):
         if self.state != 'ARMED':
             return
-        if (type(channel) is not int or not 0 <= channel < 8 or not math.isfinite(value)
+        if (type(channel) is not int or not 0 <= channel < 8 or type(value) not in (int,float) or not math.isfinite(value)
                 or not math.isfinite(now) or now < self.arm_time
                 or abs(value) > self.config['thrust_limits_n'][channel]):
             self.fault('invalid command')
@@ -70,6 +84,7 @@ class Safety:
                 self.send(frame)
             return True
         except Exception as exc:
+            self.zero_attempted = True  # failed transport: no retry, even neutral
             self.fault('send failure (no retry): ' + str(exc))
             return False
 
@@ -90,7 +105,14 @@ class Safety:
                 return
             elif self.last_command is None or now - self.last_command >= self.period:
                 try:
-                    frames = encode_forces(self.sequence, self.values, self.config['thrust_ids'], self.config['thrust_limits_n'])
+                    results = [self.mapper.map_force(v*sign) for v,sign in zip(self.values,self.signs)]
+                    pulses = [r.pwm_us for r in results]
+                    frames = encode_pwm(self.sequence, pulses, self.config['thrust_ids'])
+                    self.mapping_status = dict(valid=True, requested_n=list(self.values),
+                        signed_n=[r.requested_n for r in results], pwm_us=pulses,
+                        voltage=self.mapper.voltage, provenance=self.mapper.provenance,
+                        force_limits_n=self.config['thrust_limits_n'],
+                        pwm_limits_us=[self.mapper.pwm_min_us,self.mapper.pwm_max_us], saturated=False)
                 except (ValueError, TypeError, OverflowError) as exc:
                     self.fault(exc)
                     return
@@ -105,8 +127,13 @@ class Safety:
         if not was_fault:
             self.state = 'DISARMED'
             self.reason = 'explicit disarm'
+        self._neutral()
+        self.values, self.times = [None]*8, [None]*8
+
+    def _neutral(self):
+        self.mapping_status = {**self.mapping_status, 'valid': False, 'pwm_us': [1500]*8,
+                               'requested_n': None, 'signed_n': None, 'reason': self.reason}
         if self.permitted and not self.zero_attempted:
             self.zero_attempted = True
-            self._send(encode_forces(self.sequence, [0]*8, self.config['thrust_ids'], self.config['thrust_limits_n'], armed=False))
+            self._send(encode_pwm(self.sequence, [1500]*8, self.config['thrust_ids'], armed=False))
             self.sequence = (self.sequence + 1) & 0xffff
-        self.values, self.times = [None]*8, [None]*8

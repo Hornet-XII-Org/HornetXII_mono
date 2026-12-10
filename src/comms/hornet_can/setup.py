@@ -4,6 +4,7 @@ from setuptools import find_packages, setup
 setup(
     name='hornet_can', version='0.1.0',
     packages=find_packages(exclude=('tests',)),
+    package_data={'hornet_can': ['data/t200/*.csv', 'data/t200/*.json']},
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/hornet_can']),
         ('share/hornet_can', ['package.xml', 'README.md']),

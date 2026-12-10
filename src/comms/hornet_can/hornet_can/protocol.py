@@ -1,4 +1,4 @@
-"""Supplied electrical-test v0.8 receive contract, NOT verified running firmware.
+"""Supplied software notes v0.9 receive contract, NOT verified running firmware.
 
 Pure decoding only. No bus, setup, sender, command retry, or firmware detection.
 """
@@ -6,7 +6,7 @@ import struct
 from typing import Any
 from .registry import FRAME_FLAGS
 
-PROVENANCE = 'supplied electrical-test hornet_protocol.py v0.8; running firmware unverified'
+PROVENANCE = 'HORNET_CAN_Software_Notes_v0.9.pdf; SHA256 8a20854f58d93ddab37282cf94a0c916ab365cba62cf9cd199c58651fd5644df; running firmware unverified'
 ACO_STATUS = {0: 'NO_PING', 1: 'OK', 2: 'UNSTABLE'}
 ACO_GEOMETRY = {0: 'OK', 1: 'VERTICAL', 2: 'CHANNELS', 3: 'ALIASED_GEOMETRY',
                 4: 'PHASE_CLOSURE', 5: 'OUTSIDE_UNIT_DISK', 254: 'DETECTION_ONLY', 255: 'UNKNOWN'}
@@ -74,16 +74,21 @@ def decode(aid, data, dlc=None, **flags) -> dict[str, Any]:
     if aid in (0x10, 0x11, 0x12):
         n = 2 if aid == 0x12 else 3
         first = {0x10: 1, 0x11: 4, 0x12: 7}[aid]
+        values = struct.unpack_from('<' + 'H'*n, d, 2)
+        if any(not 1100 <= v <= 1900 for v in values):
+            raise ValueError('v0.9 PWM outside 1100..1900 us')
+        if aid == 0x12 and (d[6] & ~1 or d[7] != 9):
+            raise ValueError('invalid v0.9 thruster flags/version')
         out = {'seq': struct.unpack_from('<H', d)[0]}
-        out.update({f'T{first+i}_N': round(v * .01, 2)
-                    for i, v in enumerate(struct.unpack_from('<' + 'h'*n, d, 2))})
+        out.update({f'T{first+i}_pwm_us': v for i,v in enumerate(values)})
         if aid == 0x12:
             out.update(arm=bool(d[6] & 1), version=d[7])
         return out
     if aid == 0x13:
         seq, p1, p2, flags, version = struct.unpack('<HHHBB', d)
-        return dict(seq=seq, servo1_us=p1, servo2_us=p2, servo1_on=bool(flags & 1),
-                    servo2_on=bool(flags & 2), version=version)
+        if p1 or p2 or flags & ~7 or ((flags >> 1) & 3) == 3 or version != 9:
+            raise ValueError('invalid v0.9 servo reserved fields/flags/version')
+        return dict(seq=seq, servo1_trigger=bool(flags & 1), hinge=(flags >> 1) & 3, version=version)
     if aid == 0x18:
         cmd = chr(d[0])
         out = dict(cmd=cmd, name=ACO_COMMANDS.get(cmd, '?'), seq=d[1])

@@ -1,4 +1,4 @@
-"""Canonical supplied-v0.8 identifiers; layouts/rates live in protocol.py."""
+"""Canonical supplied-v0.9 identifiers; layouts/rates live in protocol.py."""
 from types import MappingProxyType
 
 ID_JETSON_THR_TSTOP = 0x00

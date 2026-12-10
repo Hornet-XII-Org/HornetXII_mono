@@ -18,6 +18,7 @@ DEFAULTS = {
     'heartbeat_layout_confirmed': False, 'sensor_protocol_confirmed': False,
     'thrust_ids': [None]*3, 'sensor_ids': [0x21, 0x22, 0x25], 'thrust_limits_n': [None]*8,
     'publish_can_scalars': False, 'imu_frame_id': 'imu_link',
+    'thruster_voltage_v': None, 'thrust_signs': [1]*8, 'pwm_min_us': 1400, 'pwm_max_us': 1600,
     'command_timeout_s': .1, 'max_skew_s': .02, 'command_period_s': .02,
     'imu_assembly_timeout_s': .025, 'imu_pending_capacity': 32,
     'log_directory': '~/.ros/hornet_can/logs', 'log_queue_size': 4096,
@@ -66,12 +67,19 @@ def validate_config(config):
         raise ValueError('all configured IDs must be distinct')
     if cfg['sensor_protocol_confirmed'] and not valid_ids(cfg['sensor_ids']):
         raise ValueError('sensor confirmation requires complete IDs')
+    from .thrust_map import T200ThrustMap
+    # Validate limits even with no voltage selected; missing voltage forbids arm, not RX.
+    T200ThrustMap(cfg['thruster_voltage_v'] if cfg['thruster_voltage_v'] is not None else 16,
+                  cfg['pwm_min_us'], cfg['pwm_max_us'])
+    if (not isinstance(cfg['thrust_signs'], list) or len(cfg['thrust_signs']) != 8
+            or any(type(s) is not int or s not in (-1,1) for s in cfg['thrust_signs'])):
+        raise ValueError('eight thrust signs +1/-1 required')
     limits = cfg['thrust_limits_n']
     if not isinstance(limits, list) or len(limits) != 8:
         raise ValueError('eight actual limits or nulls required')
     for limit in limits:
-        if limit is not None and (type(limit) not in (int, float) or not math.isfinite(limit) or limit <= 0 or limit > 327.67):
-            raise ValueError('limit outside positive representable range')
+        if limit is not None and (type(limit) not in (int, float) or not math.isfinite(limit) or limit <= 0):
+            raise ValueError('limit must be positive finite newtons')
     for key in ('command_timeout_s', 'max_skew_s', 'command_period_s', 'imu_assembly_timeout_s'):
         val = cfg[key]
         if type(val) not in (int, float) or not math.isfinite(val) or val <= 0:
@@ -184,6 +192,7 @@ class Bridge:
         return {**dict(self.counters), 'state': self.safety.state, 'reason': self.safety.reason,
                 'tx_permitted': self.safety.permitted, 'raw_log': str(self.log.path),
                 'protocol_provenance': PROVENANCE, 'latest': latest,
+                'mapping': deepcopy(self.safety.mapping_status),
                 'log': dict(self.log.counters), 'log_error': self.log.last_error,
                 'sensor': dict(self.assembler.counters) if self.assembler else {},
                 'heartbeat': self.heartbeat.status(now)}
@@ -193,7 +202,7 @@ class Bridge:
             return
         self.closed = True
         try:
-            self.safety.disarm()  # at most one virtual zero-vector attempt; NEVER physical
+            self.safety.disarm()  # at most one virtual neutral-vector attempt; NEVER physical
         finally:
             try:
                 self.bus.shutdown()

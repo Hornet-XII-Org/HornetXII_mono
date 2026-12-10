@@ -1,5 +1,5 @@
 # Application config, NOT a ROS parameter YAML. Confirmed names live in registry.py.
-# Supplied v0.8 IDs; multipart IMU publication remains explicitly off by default.
+# Supplied v0.9 IDs; multipart IMU publication remains explicitly off by default.
 interface: socketcan
 channel: can0
 enable_tx: false
@@ -7,8 +7,13 @@ protocol_confirmed: false
 heartbeat_layout_confirmed: false
 sensor_protocol_confirmed: false
 thrust_ids: [null, null, null]
-sensor_ids: [0x21, 0x22, 0x25]  # ACC, GYR, TIME; supplied v0.8, not flashed-version proof
+sensor_ids: [0x21, 0x22, 0x25]  # ACC, GYR, TIME; supplied v0.9, not flashed-version proof
 thrust_limits_n: [null, null, null, null, null, null, null, null]
+# Explicit STATIC thruster supply table; never inferred from main/battery telemetry.
+thruster_voltage_v: null  # select 10,12,14,16,18,20 for offline/virtual mapping
+thrust_signs: [1, 1, 1, 1, 1, 1, 1, 1]  # verify installed motor convention; not calibrated
+pwm_min_us: 1400
+pwm_max_us: 1600
 command_timeout_s: 0.1
 max_skew_s: 0.02
 command_period_s: 0.02

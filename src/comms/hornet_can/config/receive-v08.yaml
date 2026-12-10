@@ -1,5 +1,5 @@
-# Recommended ROS receive-only contract configuration.
-# Supplied electrical test v0.8; running firmware and mounting axes unverified.
+# Deprecated filename alias for receive-v09.yaml; uses v0.9 decoder, NOT v0.8.
+# Sensor layouts unchanged. Running firmware and mounting axes unverified.
 sensor_ids: [0x21, 0x22, 0x25]
 sensor_protocol_confirmed: true
 publish_can_scalars: true

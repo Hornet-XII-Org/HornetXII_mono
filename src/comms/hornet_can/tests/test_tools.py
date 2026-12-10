@@ -98,7 +98,7 @@ def test_dashboard_shows_decoded_status_expected_rates_and_scalar_units(tmp_path
     from uuid import uuid4
     import can
     cfg = load_config()
-    cfg.update(interface='virtual', channel='dash-v08-'+uuid4().hex, log_directory=str(tmp_path))
+    cfg.update(interface='virtual', channel='dash-v09-'+uuid4().hex, log_directory=str(tmp_path))
     bridge = Bridge(cfg)
     peer = can.Bus(interface='virtual', channel=cfg['channel'], ignore_config=True)
     try:

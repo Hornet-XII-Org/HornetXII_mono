@@ -1,15 +1,13 @@
 """Additional boundary regressions kept independent of ROS and hardware."""
 import math
 
-import pytest
-from hornet_can.core import encode_forces
 from hornet_can.safety import Safety
 from hornet_can.sensor import Assembler
 
 
 def virtual_config(**kwargs):
-    return dict(enable_tx=True, protocol_confirmed=True, interface='virtual',
-                thrust_ids=[0x210, 0x211, 0x212], thrust_limits_n=[10.]*8, **kwargs)
+    return dict(thruster_voltage_v=16., enable_tx=True, protocol_confirmed=True, interface='virtual',
+                thrust_ids=[0x10, 0x11, 0x12], thrust_limits_n=[10.]*8, **kwargs)
 
 
 def test_nonfinite_safety_clock_latches_instead_of_transmitting():
@@ -18,7 +16,7 @@ def test_nonfinite_safety_clock_latches_instead_of_transmitting():
         s = Safety(virtual_config(heartbeat_layout_confirmed=True), sent.append)
         s.tick(now)
         assert s.state == 'FAULT', 'invalid scheduler clock must fail closed'
-        assert sent == []
+        assert len(sent) == 3 and sent[-1].data[-2:] == bytes([0,9])
 
 
 def test_invalid_imu_reason_counters_are_separate():
@@ -47,7 +45,9 @@ def test_disarm_zero_attempt_is_bounded_and_cannot_clear_fault():
     assert not s.arm(.02)
 
 
-def test_force_quantization_never_exceeds_actual_limit():
-    # A non-centinewton limit cannot silently be rounded upward on the wire.
-    with pytest.raises(ValueError):
-        encode_forces(0, [1.006]*8, [0x210, 0x211, 0x212], [1.006]*8)
+def test_force_limit_is_checked_before_mapping_or_pwm_quantization():
+    s = Safety(virtual_config(), lambda f: None)
+    assert s.arm(0)
+    s.config['thrust_limits_n'] = [1.006]*8
+    s.update(0,1.0061,.01)
+    assert s.state == 'FAULT'

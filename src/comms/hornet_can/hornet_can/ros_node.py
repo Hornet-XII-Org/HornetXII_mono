@@ -65,7 +65,7 @@ def main(args=None):
         def disarm(self, request, response):
             self.bridge.safety.disarm()
             response.success = self.bridge.safety.state != 'ARMED'
-            response.message = self.bridge.safety.reason + '; zeros are not a physical stop guarantee'
+            response.message = self.bridge.safety.reason + '; neutral PWM is not a physical stop guarantee'
             return response
 
         def poll(self):

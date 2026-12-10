@@ -1,4 +1,4 @@
-"""Receive liveness independent of supplied-v0.8 semantic payload status."""
+"""Receive liveness independent of supplied-v0.9 semantic payload status."""
 from collections import Counter
 import math
 from .registry import FRAME_FLAGS, OTHER_BOARDS, identify

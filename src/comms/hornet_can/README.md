@@ -1,4 +1,4 @@
-# hornet_can — v0.8 receive-first bringup
+# hornet_can — v0.9 receive-first bringup + offline T200 PWM mapping
 
 **Physical application TX is unsupported, including heartbeats and TSTOP. This
 is not an emergency stop or permission to energize actuators.** The application
@@ -8,18 +8,21 @@ is **not** hardware listen-only.
 
 ## Provenance and scope
 
-The receive contract is the supplied `/home/km/jetson/hornet_protocol.py`, headed
-“HORNET XII CAN protocol v0.8”, together with `README_JETSON.txt`,
-`thr_watch.py`, `aco_control.py`, `hornet_can_monitor.py` and
-`FULL_STACK_OPERATING_v0.8.pdf` (10 Dec 2026). They were read as data; no original
-was modified or run. The setup script is deliberately not imported, copied or
-executed: it writes raw hardware registers. Protocol-source SHA-256:
+The authoritative contract is the user-supplied `HORNET_CAN_Software_Notes_v0.9.pdf`
+(10 Dec 2026), read in full. Its SHA-256 is:
 
 ```text
-e9ce50b7f36a58d5b4bfee442e6f5a14afcb646a233ec3ca2a1614bfcb4d9698
+8a20854f58d93ddab37282cf94a0c916ab365cba62cf9cd199c58651fd5644df
 ```
 
-This establishes a **supplied electrical-test contract, not the version flashed
+It **supersedes** the stale `/home/km/jetson/hornet_protocol.py` v0.8 for
+thruster/servo fields. That original remains untouched (SHA-256
+`e9ce50b7f36a58d5b4bfee442e6f5a14afcb646a233ec3ca2a1614bfcb4d9698`).
+Do not treat its signed centinewton actuator decoder as v0.9. There is no
+format auto-detection: both versions have the same DLC. The original supplier
+files, PDF and source CSVs are not modified or executed. No PDF is redistributed.
+
+This establishes a **supplied software contract, not the version flashed
 on any running board**, verified timing, calibrated axes, or powered-actuation
 readiness. Every RX JSONL record and status report labels that provenance.
 Classic CAN, standard 11-bit IDs, 500 kbit/s, little-endian fields, maximum eight
@@ -37,7 +40,8 @@ remain importable, but are excluded from the registry/log names:
 **TSTOP neutralizes thrusters only; servos can still move.** It is not a global
 E-stop. 0x001 is leak, not E-stop; obsolete 0x501 is UNKNOWN. ID 0x042 remains
 marked reserved in the original ID map even though the supplied v0.8 Python
-contract defines a COMM receive layout. Decoding it grants no transmit rights.
+contract defines a COMM receive layout, omitted by the v0.9 notes. That RX-only
+legacy extension is retained explicitly; decoding it grants no transmit rights.
 
 ## Supplied receive layouts
 
@@ -48,9 +52,9 @@ is **at the end**, not the beginning. Timing has **no status field**.
 | --- | --- | --- | --- | --- |
 | JETSON_THR_TSTOP | 0x000 | 1 | B; nonzero = stop thrusters | 10 |
 | SNS_LEAK | 0x001 | 5 | BI: leak bool, tick_us | 1 |
-| JETSON_THR_A / B | 0x010 / 011 | 8 | H3h: sequence, T1–3 / T4–6; 0.01 N/count | 50 each |
-| JETSON_THR_C | 0x012 | 8 | H2hBB: sequence, T7–8, flags, version | 50 |
-| JETSON_THR_SERVO | 0x013 | 8 | HHHBB: sequence, pulse1_us, pulse2_us, trigger flags, version | 50 |
+| JETSON_THR_A / B | 0x010 / 011 | 8 | H3H: sequence, T1–3 / T4–6 PWM microseconds, unsigned | 50 each |
+| JETSON_THR_C | 0x012 | 8 | H2HBB: sequence, T7–8 PWM microseconds, ARM bit0, version=9 | 50 |
+| JETSON_THR_SERVO | 0x013 | 8 | HHHBB: sequence, reserved=0, reserved=0, servo flags, version=9 | 50 |
 | JETSON_ACO_CMD | 0x018 | 2 or 6 | BB: opcode, seq; B/reboot optionally adds I request ID | event |
 | SNS_DEPTH | 0x020 | 6 | HI: mm (FFFF invalid → null), tick_us; depth_m | 50 |
 | SNS_IMU_ACC | 0x021 | 8 | 3hH: ax/ay/az, sequence; 8192 LSB/g | 200 |
@@ -73,6 +77,8 @@ is **at the end**, not the beginning. Timing has **no status field**.
 Power scaling: unsigned voltage ×0.00125 V and signed current ×0.002 A.
 Azimuth is 0° straight down, 90° horizontal; psi is 0° forward, positive toward
 port, per supplied source, **not a TF transform or localization measurement**.
+**Acoustics psi sign and magnitude scale remain provisional** in v0.9; no
+conversion to SNR or localization claims are made.
 The decoder preserves unknown state/error/status/geometry/result values as
 numbers rather than mapping them to OK or losing them.
 
@@ -127,7 +133,9 @@ publication **off**, known sensor IDs `[0x21, 0x22, 0x25]`, thrust IDs/limits nu
 Pure scalar/heartbeat decoding and logging work regardless of the IMU toggle.
 `heartbeat_layout_confirmed` is a legacy accepted flag that enables no sender.
 
-`config/receive-v08.yaml` is the recommended explicit ROS receive configuration:
+`config/receive-v09.yaml` is the recommended explicit ROS receive configuration:
+`receive-v08.yaml` remains a deprecated filename alias with unchanged sensor
+settings; it does **not** select a legacy actuator decoder.
 `sensor_protocol_confirmed:true` enables the **supplied contract**, not a claim
 that running firmware was checked; `publish_can_scalars:true` enables optional
 `/sensors/can` (`std_msgs/String`, JSON). Physical TX stays blocked. The standalone
@@ -167,6 +175,63 @@ ROS status `/comms/can/status` is JSON. Eight existing Float64 force subscriptio
 and arm/disarm Trigger services remain; arming is possible **only for explicitly
 enabled in-memory virtual tests**. Config loads once; no runtime reconfiguration.
 
+## T200 static lookup and safe preview
+
+`hornet_can.thrust_map.T200ThrustMap` is a non-ROS, standard-library-only mapper.
+The six Blue Robotics public T200 performance CSVs (September 2019; 10/12/14/
+16/18/20 V, 201 rows each) are included unchanged under `hornet_can/data/t200`.
+`provenance.json` records attribution, exact original filenames and SHA-256s;
+loading verifies the selected CSV hash. Wheel-installed resources are accessed
+with `importlib.resources`, never absolute user paths. Force (Kg f) is multiplied
+by **9.80665 N/kgf**. This is an approximate static open-water model, **not a
+vehicle-calibrated thrust guarantee** (installation, ESCs, flow and supply droop
+can differ).
+
+Select `thruster_voltage_v` explicitly from **10,12,14,16,18,20**. No voltage
+interpolation, extrapolation, live telemetry fallback or main/battery→thruster
+supply association is implemented. A null voltage is fine for receive-only
+startup but prevents virtual arm. Actual `thrust_limits_n` are also required for
+arm; nulls are **not** inferred from vendor maxima. `thrust_signs` applies once
+between controller forces and lookup; verify physical sign/order separately.
+
+Forward and reverse curves are inverted independently. Moving away from 1500,
+a cumulative maximum of force magnitude regularizes the small measurement
+reversals. Duplicate-force plateaus use the nearest-neutral edge. Exact ±0 N
+always maps to **1500 µs**. Nonzero requests interpolate from their direction's
+last zero-force/deadband edge to the first positive magnitude, not through
+neutral. This intentionally creates a pulse discontinuity around zero; integer
+quantization toward neutral can leave tiny requests at the zero-force edge.
+The model is piecewise linear between measurements; no polynomial overshoot.
+
+The default PWM envelope is **1400–1600 µs**, the PDF's bench `--limit 100`,
+not ±100 N. `pwm_min_us` / `pwm_max_us` may be explicitly widened within
+1100–1900 in virtual/offline tests only. Nonfinite inputs and requests beyond
+the selected table/PWM envelope are **rejected**, not silently saturated.
+`MappingResult` reports requested N, applied/model PWM µs, voltage and
+`saturated=false`; a rejected request produces no result. A 25 N request is not
+1600 µs and fails with the default bench envelope.
+
+Offline preview (does not import CAN, open any bus, or require ROS):
+
+```bash
+# After installing the package in the private environment below:
+/path/to/private/hornet-can-venv/bin/python -m hornet_can.thrust_map \
+  --voltage 16 --force -1 0 1
+```
+
+JSON reports requested N, applied PWM µs, voltage, PWM limits, rejection policy
+and source provenance. Any number of forces is allowed for standalone analysis;
+the safety/encoder path still requires exactly eight. This CLI has **no CAN
+interface option** and sends nothing. It is not an actuator command recipe.
+
+The virtual bridge exposes the same mapping under `status()['mapping']` and
+ROS `/comms/can/status` JSON (no third-party interface package): requested and
+signed N, eight PWM values, source/voltage, limits and validity. Fault/disarm
+invalidates it and reports eight 1500 µs, not a held stale preview. These are
+software outputs, not measured ESC pulse feedback. The existing receive-only
+`--dashboard` below still shows named RX frames/decoded PWM units and heartbeat
+health; no controller or simulator units were changed. ROS execution is untested.
+
 ## Logging and bounded diagnostics
 
 Every delivered frame is retained in the logging path, including unknown,
@@ -192,24 +257,45 @@ expected/observed rates and errors. TTY redraws; non-TTY appends without ANSI.
 - Startup DISARMED; no automatic rearm/reconnect-to-armed behavior.
 - Both safety state machine and transport independently block SocketCAN TX;
   YAML cannot override this. No heartbeat, servo, ACO or TSTOP sender exists.
-- Virtual command tests require explicit enable_tx + protocol_confirmed, three
-  distinct nonreserved thrust IDs, eight actual finite positive per-channel
-  force limits, valid timing and virtual transport. Sensor/thrust ID collisions
-  are rejected. Protocol version in C byte 7 is **8**, not the old proposal 1.
-- Virtual force packing uses nearest-even centinewtons and supplier ±100 N
-  protocol clipping. Actual configured force limits are independently enforced
-  before packing, including quantization overshoot; the protocol cap is **not**
-  an actual thruster rating or permission to choose 100 N limits.
+- Virtual command tests require explicit enable_tx + protocol_confirmed, fixed
+  A/B/C IDs `[0x10,0x11,0x12]`, eight actual finite positive per-channel force
+  limits, eight signs ±1, explicit static thruster supply voltage, valid timing
+  and virtual transport. Sensor/thrust ID collisions are rejected. Version is 9.
+- Controller/simulation semantics remain **newtons**. The existing eight
+  `/hornet/thruster{1..8}/cmd_thrust` Float64 subscriptions are unchanged.
+  Safety checks channel force limits and fresh/coherent complete vectors before
+  applying signs and the T200 lookup, then calling `encode_pwm`. No 1 N→1 µs
+  shortcut exists. Mapping/envelope failure rejects the **whole** vector and
+  latches FAULT rather than clipping an individual thruster.
+- `encode_pwm(sequence, pwm_us, ids=..., armed=True)` requires eight Python
+  integers (not floats/bools), each 1100–1900; it does not silently clamp.
+  Disarmed output is eight **1500 µs**, ARM=0. `encode_forces` is a fail-closed
+  migration stub raising ValueError and directing callers to explicit mapping;
+  the old int16-newton wire behavior is gone.
 - After arm, all eight channels need fresh updates; first-complete-vector
   deadline, per-channel freshness/skew and command period are enforced. Invalid
   commands, stale/skewed vectors and send/receive errors latch FAULT without
   retry/rearm. Float64 arrival timing does not prove coherent acquisition or
   prevent DDS backlog/replay. Python/ROS timing is not a hard real-time watchdog.
-- Disarm/shutdown attempts at most one virtual zero vector per session; FAULT
-  remains latched. Partial sends cannot be undone. Firmware atomic apply,
-  independent expiry, actual output calibration/sign/order and hardware arm
-  acknowledgement are not implemented/verified here. Zeros/process exit/
-  heartbeat cessation are not a physical stop guarantee.
+- Fault/disarm/shutdown attempts at most one virtual **neutral 1500 µs** vector
+  per arm cycle; FAULT remains latched. A failed send is not retried, even for
+  neutral. Diagnostics invalidate the old preview on fault/disarm instead of
+  holding an apparently valid stale command. Partial sends cannot be undone.
+  Neutral/process exit/heartbeat cessation are not a physical stop guarantee.
+- Per v0.9, the MCU applies A/B/C atomically only for a matching sequence within
+  30 ms. Hardware watchdogs neutralize thrusters after 2 s without heartbeat,
+  TSTOP or complete commands; servo expiry is 100 ms. Heartbeat 0x070 is BBH at
+  10 Hz (state 1 OK / 3 FAULT). TSTOP nonzero neutralizes **thrusters only**.
+  These are supplied firmware requirements, not tested MCU behavior here.
+- MCU outputs **resume automatically when frames return**. Software latching,
+  reviewed stop ownership, fresh neutral-before-release sequencing, independent
+  MCU watchdog verification, actual sign/order/voltage calibration, hardware arm
+  acknowledgement and a single-owner real-time sender are prerequisites for a
+  future physical TX implementation. There is **no heartbeat/TSTOP/servo sender**
+  in this change, so this mapping does not enable powered use.
+- The pure servo codec packs zero reserved words, a rising-edge servo1 trigger
+  bit0 and held hinge state in bits1–2 (0 STOP / 1 CCW / 2 CW); 3 and other bits
+  are rejected. It is not a pair of pulse-width fields and has no send path.
 
 The supplied monitor **defaults to transmitting heartbeat and TSTOP**. Any
 separately reviewed observer use of it requires `--no-tx`; maintain a single
@@ -231,7 +317,7 @@ cd src/comms/hornet_can
 ```
 
 Smokes use **only python-can's in-process virtual backend**, unique bus names,
-synthetic supplied-v0.8 fixtures and no physical-interface argument. IMU smoke
+synthetic supplied-v0.9 fixtures and no physical-interface argument. IMU smoke
 uses actual 0x021/022/025 layouts, reorder/duplicate/invalid frames, verifies
 20 complete samples / 65 read-back JSONL records / zero receiver TX. Heartbeat
 smoke verifies NEVER_SEEN→RECEIVING→TIMED_OUT→RECEIVING, semantic THR/ACO/Power
@@ -267,7 +353,7 @@ ROS environment (not verified by pure Python tests):
 colcon build --packages-select hornet_can
 source install/setup.bash
 ros2 launch hornet_can bringup.launch.py \
-  config_file:="$PWD/src/comms/hornet_can/config/receive-v08.yaml"
+  config_file:="$PWD/src/comms/hornet_can/config/receive-v09.yaml"
 ```
 
 `config_file` is an application YAML path, not --params-file. ROS launch/colcon,
