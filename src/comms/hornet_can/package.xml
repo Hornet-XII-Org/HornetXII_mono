@@ -2,7 +2,7 @@
 <package format="3">
   <name>hornet_can</name>
   <version>0.1.0</version>
-  <description>Receive-first Hornet CAN bringup and virtual-only command safety prototype.</description>
+  <description>Receive-first Hornet CAN bringup and isolated opt-in thruster3 bench sender.</description>
   <maintainer email="maintainers@example.invalid">HornetXII maintainers</maintainer>
   <license>UNLICENSED</license>
   <buildtool_depend>ament_python</buildtool_depend>
