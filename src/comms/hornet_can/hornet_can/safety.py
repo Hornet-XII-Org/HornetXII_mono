@@ -98,7 +98,7 @@ class Safety:
                     return
                 self.sequence = (self.sequence + 1) & 0xffff
                 self.last_command = now
-        # No heartbeat sender: identifier confirmation does not define payload/rate.
+        # No heartbeat sender: receive-first policy forbids physical TX, including heartbeats.
 
     def disarm(self):
         was_fault = self.state == 'FAULT'

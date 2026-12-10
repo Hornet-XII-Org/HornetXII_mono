@@ -50,7 +50,7 @@ def test_all_channels_after_arm_fresh_and_coherent():
     assert len(sent) == count
     s.disarm()
     assert s.state == 'FAULT'
-    assert sent[-1].data[-2:] == bytes([0, 1])
+    assert sent[-1].data[-2:] == bytes([0, 8])
 
 
 @pytest.mark.parametrize('kind', ['nan', 'limit', 'skew', 'send'])

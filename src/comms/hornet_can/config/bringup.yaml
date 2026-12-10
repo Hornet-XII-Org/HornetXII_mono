@@ -1,5 +1,5 @@
 # Application config, NOT a ROS parameter YAML. Confirmed names live in registry.py.
-# Null codec IDs below deliberately do not opt into an unconfirmed payload layout.
+# Supplied v0.8 IDs; multipart IMU publication remains explicitly off by default.
 interface: socketcan
 channel: can0
 enable_tx: false
@@ -7,7 +7,7 @@ protocol_confirmed: false
 heartbeat_layout_confirmed: false
 sensor_protocol_confirmed: false
 thrust_ids: [null, null, null]
-sensor_ids: [null, null, null]  # ACCEL, GYRO, TIMING proposal order
+sensor_ids: [0x21, 0x22, 0x25]  # ACC, GYR, TIME; supplied v0.8, not flashed-version proof
 thrust_limits_n: [null, null, null, null, null, null, null, null]
 command_timeout_s: 0.1
 max_skew_s: 0.02
@@ -20,3 +20,6 @@ rx_batch_size: 128
 # Provisional RX observation thresholds, NOT confirmed periods or safety watchdogs.
 heartbeat_timeout_s: 2.0
 heartbeat_timeouts_s: {}  # e.g. {ID_SNS_HEARTBEAT: 3.0}
+# Optional ROS scalar JSON and sensor-frame label; no TF/axis remapping.
+publish_can_scalars: false
+imu_frame_id: imu_link

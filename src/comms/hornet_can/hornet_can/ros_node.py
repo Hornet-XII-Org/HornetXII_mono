@@ -4,9 +4,9 @@ import time
 from .runtime import Bridge, load_config
 
 
-def populate_imu(msg, sample, stamp):
+def populate_imu(msg, sample, stamp, frame_id='imu_link'):
     msg.header.stamp = stamp
-    msg.header.frame_id = 'imu_link'
+    msg.header.frame_id = frame_id
     msg.orientation.x = msg.orientation.y = msg.orientation.z = 0.0
     msg.orientation.w = 1.0
     msg.orientation_covariance = [-1.0] + [0.0]*8  # orientation unavailable, NOT identity measurement
@@ -21,6 +21,10 @@ def populate_imu(msg, sample, stamp):
 
 def sample_metadata(sample):
     return json.dumps({**sample, 'header_time_source': 'host_system_receive_approximate'}, allow_nan=False)
+
+
+def scalar_metadata(event):
+    return json.dumps({**event, 'header_time_source': 'host_system_receive_approximate'}, allow_nan=False)
 
 
 def main(args=None):
@@ -39,6 +43,8 @@ def main(args=None):
             self.bridge = Bridge(load_config(path or None))
             self.imu_pub = self.create_publisher(Imu, '/sensors/imu', qos_profile_sensor_data)
             self.meta_pub = self.create_publisher(String, '/sensors/imu/can_metadata', qos_profile_sensor_data)
+            self.scalar_pub = (self.create_publisher(String, '/sensors/can', qos_profile_sensor_data)
+                               if self.bridge.config['publish_can_scalars'] else None)
             self.status_pub = self.create_publisher(String, '/comms/can/status', 1)
             self.subscriptions_keepalive = [
                 self.create_subscription(Float64, f'/hornet/thruster{i+1}/cmd_thrust',
@@ -65,8 +71,11 @@ def main(args=None):
         def poll(self):
             for sample in self.bridge.poll():
                 stamp = Time(nanoseconds=sample['receive_wall_ns']).to_msg()
-                self.imu_pub.publish(populate_imu(Imu(), sample, stamp))
+                self.imu_pub.publish(populate_imu(Imu(), sample, stamp, self.bridge.config['imu_frame_id']))
                 self.meta_pub.publish(String(data=sample_metadata(sample)))
+            if self.scalar_pub is not None:
+                for event in self.bridge.decoded_events:
+                    self.scalar_pub.publish(String(data=scalar_metadata(event)))
 
         def report(self):
             status = self.bridge.status()

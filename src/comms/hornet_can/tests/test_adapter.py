@@ -10,10 +10,10 @@ def test_ros_field_mapping_without_claiming_ros_runtime():
     msg = SimpleNamespace(header=SimpleNamespace(), orientation=SimpleNamespace(),
                           linear_acceleration=SimpleNamespace(), angular_velocity=SimpleNamespace())
     sample = dict(acceleration=(1., 2., 3.), angular_velocity=(4., 5., 6.),
-                  sequence=7, tick_us=123, status=0, gap=1,
+                  sequence=7, tick_us=123, gap=1,
                   tick_delta_us=5000, receive_monotonic=4.2, receive_wall_ns=1234567890)
-    m.populate_imu(msg, sample, 'stamp')
-    assert msg.header.stamp == 'stamp' and msg.header.frame_id == 'imu_link'
+    m.populate_imu(msg, sample, 'stamp', frame_id='electrical_imu')
+    assert msg.header.stamp == 'stamp' and msg.header.frame_id == 'electrical_imu'
     assert (msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z) == (1., 2., 3.)
     assert (msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z) == (4., 5., 6.)
     assert msg.orientation_covariance[0] == -1
@@ -25,6 +25,18 @@ def test_ros_field_mapping_without_claiming_ros_runtime():
     assert metadata['receive_wall_ns'] == 1234567890
 
 
+def test_scalar_metadata_keeps_units_invalid_depth_raw_and_provenance():
+    from hornet_can.ros_node import scalar_metadata
+    event = {'id': 0x20, 'decoded': {'depth_m': None, 't_us': 9}, 'data': 'ffff09000000',
+             'protocol_provenance': 'supplied v0.8; running firmware unverified',
+             'host_wall_ns': 123, 'receive_monotonic': 4.}
+    decoded = json.loads(scalar_metadata(event))
+    assert decoded['decoded']['depth_m'] is None
+    assert decoded['decoded']['t_us'] == 9 and decoded['data'] == event['data']
+    assert decoded['header_time_source'] == 'host_system_receive_approximate'
+    assert 'unverified' in decoded['protocol_provenance']
+
+
 def test_runtime_samples_have_actual_receive_wall_stamp(tmp_path):
     import time
     import struct
@@ -33,13 +45,13 @@ def test_runtime_samples_have_actual_receive_wall_stamp(tmp_path):
     from hornet_can.runtime import Bridge, load_config
     cfg = load_config()
     cfg.update(interface='virtual', channel='hornet-stamp-'+uuid4().hex,
-               sensor_protocol_confirmed=True, sensor_ids=[0x301, 0x302, 0x303], log_directory=str(tmp_path))
+               sensor_protocol_confirmed=True, sensor_ids=[0x21, 0x22, 0x25], log_directory=str(tmp_path))
     bridge = Bridge(cfg)
     peer = can.Bus(interface='virtual', channel=cfg['channel'], ignore_config=True)
     before = time.time_ns()
     try:
         for aid in cfg['sensor_ids']:
-            peer.send(can.Message(arbitration_id=aid, data=struct.pack('<Hhhh', 0, 0, 0, 0), is_extended_id=False))
+            peer.send(can.Message(arbitration_id=aid, data=bytes(6 if aid == cfg['sensor_ids'][2] else 8), is_extended_id=False))
         samples = bridge.poll()
         assert len(samples) == 1
         assert 'receive_wall_ns' in samples[0], 'runtime must carry approximate receive timestamp'

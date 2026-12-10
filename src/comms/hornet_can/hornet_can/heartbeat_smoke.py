@@ -1,4 +1,4 @@
-"""In-memory virtual ONLY: synthetic opaque bytes and deterministic receive times.
+"""In-memory virtual ONLY: synthetic supplied-v0.8 wire bytes and deterministic receive times.
 
 No physical/channel/interface option is accepted. This is NOT firmware traffic.
 """
@@ -24,8 +24,10 @@ def main(argv=None):
     sent = 0
     states = []
 
-    def send(aid, data=b'\xa5', **kwargs):
+    def send(aid, data=None, **kwargs):
         nonlocal sent
+        if data is None:
+            data = b'\xff' if aid == 0x74 else bytes.fromhex('01000100')
         fields = dict(arbitration_id=aid, data=data, is_extended_id=False)
         fields.update(kwargs)
         peer.send(can.Message(**fields), timeout=.01)
@@ -37,10 +39,12 @@ def main(argv=None):
     try:
         states.append(state(0))
         for aid in OTHER_BOARDS:
-            send(aid)
+            payload = {0x71: bytes.fromhex('012001002a000209'),
+                       0x73: bytes.fromhex('00070100670900')}
+            send(aid, payload.get(aid))
         assert bridge.poll(now=1) == []
         states.append(state(1))
-        send(ID_THR_HEARTBEAT)  # identical bytes still refresh liveness
+        send(ID_THR_HEARTBEAT)  # legacy four-byte form also refreshes liveness
         send(ID_JETSON_HEARTBEAT)  # logged, never a monitored other board
         send(0x777, b'unknown')
         send(0x501, b'old')
@@ -48,12 +52,13 @@ def main(argv=None):
         send(ID_SNS_HEARTBEAT, dlc=8)  # malformed: raw retained, not liveness
         bridge.poll(now=1.5)
         states.append(state(4))  # no received traffic needed to time out
-        send(ID_THR_HEARTBEAT, b'')
+        send(ID_THR_HEARTBEAT, bytes.fromhex('010005002b000100'))
         bridge.poll(now=5)
         states.append(state(5))
         b = bridge.status(now=5)['heartbeat']['boards']['ID_THR_HEARTBEAT']
         assert b['count'] == 3 and b['max_gap_s'] == 3.5 and b['observed_hz'] == .5
-        assert b['dlc_changes'] == 1
+        assert b['dlc_changes'] == 2
+        assert b['decoded']['applied_seq'] == 43 and b['decoded']['running']
         assert states == ['NEVER_SEEN', 'RECEIVING', 'TIMED_OUT', 'RECEIVING']
         assert peer.recv(timeout=.01) is None, 'receiver unexpectedly transmitted'
     finally:
