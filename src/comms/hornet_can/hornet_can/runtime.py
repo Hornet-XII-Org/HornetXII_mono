@@ -5,6 +5,8 @@ import math
 from pathlib import Path
 import time
 from .core import RESERVED, valid_ids
+from .monitor import HeartbeatMonitor
+from .registry import identify
 from .rawlog import SessionLog
 from .safety import Safety
 from .sensor import Assembler
@@ -18,6 +20,7 @@ DEFAULTS = {
     'imu_assembly_timeout_s': .025, 'imu_pending_capacity': 32,
     'log_directory': '~/.ros/hornet_can/logs', 'log_queue_size': 4096,
     'rx_batch_size': 128,
+    'heartbeat_timeout_s': 2., 'heartbeat_timeouts_s': {},
 }
 
 
@@ -37,6 +40,9 @@ def validate_config(config):
     if set(config) - set(DEFAULTS):
         raise ValueError('unknown config key')
     cfg.update(deepcopy(config))
+    if not isinstance(cfg['heartbeat_timeouts_s'], dict):
+        raise ValueError('heartbeat_timeouts_s must be a mapping')
+    HeartbeatMonitor(cfg['heartbeat_timeout_s'], cfg['heartbeat_timeouts_s'])
     if cfg['interface'] not in ('socketcan', 'virtual') or not isinstance(cfg['channel'], str) or not cfg['channel']:
         raise ValueError('only explicit socketcan/virtual channel supported')
     for key in ('enable_tx', 'protocol_confirmed', 'heartbeat_layout_confirmed', 'sensor_protocol_confirmed'):
@@ -88,6 +94,7 @@ def open_bus(config, factory=None):
 class Bridge:
     def __init__(self, config):
         self.config = validate_config(config)
+        self.heartbeat = HeartbeatMonitor(self.config['heartbeat_timeout_s'], self.config['heartbeat_timeouts_s'])
         self.counters = Counter()
         self.io_fault = False
         self.closed = False
@@ -130,7 +137,9 @@ class Bridge:
             flags = {k: bool(getattr(msg, k)) for k in ('is_extended_id', 'is_remote_frame', 'is_fd', 'is_error_frame')}
             self.log.record({'host_wall_ns': time.time_ns(), 'host_monotonic_ns': time.monotonic_ns(),
                              'bus_timestamp': msg.timestamp, 'id': msg.arbitration_id,
-                             'dlc': msg.dlc, 'data': bytes(msg.data).hex(), **flags})
+                             'dlc': msg.dlc, 'data': bytes(msg.data).hex(), **flags,
+                             **identify(msg.arbitration_id, **flags)})
+            self.heartbeat.feed(msg.arbitration_id, msg.data, received, dlc=msg.dlc, **flags)
             if self.assembler:
                 sample = self.assembler.feed(msg.arbitration_id, msg.data, received, dlc=msg.dlc, **flags)
                 if sample is not None:
@@ -139,11 +148,12 @@ class Bridge:
         self.safety.tick(time.monotonic() if now is None else now)
         return samples
 
-    def status(self):
+    def status(self, now=None):
         return {**dict(self.counters), 'state': self.safety.state, 'reason': self.safety.reason,
                 'tx_permitted': self.safety.permitted, 'raw_log': str(self.log.path),
                 'log': dict(self.log.counters), 'log_error': self.log.last_error,
-                'sensor': dict(self.assembler.counters) if self.assembler else {}}
+                'sensor': dict(self.assembler.counters) if self.assembler else {},
+                'heartbeat': self.heartbeat.status(time.monotonic() if now is None else now)}
 
     def close(self):
         if self.closed:

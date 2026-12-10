@@ -1,7 +1,6 @@
 """Fail-closed command state machine. Physical TX intentionally unsupported."""
 import math
-import struct
-from .core import Frame, encode_forces
+from .core import encode_forces
 
 
 class Safety:
@@ -13,8 +12,6 @@ class Safety:
         self.values: list[float | None] = [None] * 8
         self.times: list[float | None] = [None] * 8
         self.sequence = 0
-        self.heartbeat_sequence = 0
-        self.last_heartbeat = None
         self.last_command = None
         self.arm_time = None
         self.first_complete_time = None
@@ -101,12 +98,7 @@ class Safety:
                     return
                 self.sequence = (self.sequence + 1) & 0xffff
                 self.last_command = now
-        if (self.config.get('heartbeat_layout_confirmed') is True
-                and (self.last_heartbeat is None or now - self.last_heartbeat >= .1)):
-            flags = 1 | (2 if self.state == 'ARMED' else 0)
-            if self._send([Frame(0x501, struct.pack('<HBB', self.heartbeat_sequence, flags, 1))]):
-                self.last_heartbeat = now
-                self.heartbeat_sequence = (self.heartbeat_sequence + 1) & 0xffff
+        # No heartbeat sender: identifier confirmation does not define payload/rate.
 
     def disarm(self):
         was_fault = self.state == 'FAULT'

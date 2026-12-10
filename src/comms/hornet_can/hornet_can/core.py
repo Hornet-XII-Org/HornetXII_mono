@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import math
 import struct
 
-RESERVED = {0x001, 0x501}
+from .registry import RESERVED
 
 
 def valid_ids(ids):

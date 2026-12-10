@@ -20,7 +20,7 @@ def test_default_and_physical_tx_cannot_arm_or_send():
     m = module()
     for cfg in ({}, config(enable_tx=False), config(protocol_confirmed=False),
                 config(interface='socketcan'), config(thrust_ids=[None]*3),
-                config(thrust_ids=[1, 2, 3]), config(thrust_limits_n=[0]*8)):
+                config(thrust_ids=[0, 2, 3]), config(thrust_limits_n=[0]*8)):
         sent = []
         s = m.Safety(cfg, sent.append)
         assert s.state == 'DISARMED'
@@ -73,18 +73,17 @@ def test_bad_command_or_send_latches_fault_no_retry(kind):
     assert len(sent) == count
 
 
-def test_heartbeat_ten_hz_proposed_alive_and_armed_flags():
+def test_no_guessed_heartbeat_sender_even_with_legacy_confirmation_flag():
     m = module()
     sent = []
     s = m.Safety(config(), sent.append)
     s.tick(0)
     s.tick(.05)
     s.tick(.101)
-    assert len(sent) == 2
-    assert sent[0].arbitration_id == 0x501 and sent[0].data[2:] == bytes([1, 1])
+    assert sent == []  # confirmed ID is not confirmation of payload or period
     assert s.arm(.11)
     s.tick(.202)
-    assert sent[-1].data[2:] == bytes([3, 1])
+    assert sent == []
     s = m.Safety(config(heartbeat_layout_confirmed=False), sent.append)
     count = len(sent)
     s.tick(1)

@@ -25,7 +25,7 @@ def test_default_config_and_bus_open_are_receive_only(tmp_path):
     m.open_bus(cfg, factory=factory)
     assert calls == [dict(interface='socketcan', channel='can0', ignore_config=True, receive_own_messages=False)]
     path = tmp_path / 'bad.yaml'
-    for text in ('enable_tx: "false"', 'interface: pcan', 'sensor_ids: [1, 2, 3]', 'log_queue_size: 0', 'unknown: true'):
+    for text in ('enable_tx: "false"', 'interface: pcan', 'sensor_ids: [0, 2, 3]', 'log_queue_size: 0', 'unknown: true'):
         path.write_text(text)
         with pytest.raises(ValueError):
             m.load_config(path)
@@ -92,6 +92,54 @@ def test_virtual_receive_logs_every_frame_and_publishes_complete_only(tmp_path):
     assert records[-2]['is_fd'] is True
     assert records[-3]['is_remote_frame'] is True
     assert bridge.status()['log']['written'] == total
+
+
+def test_named_raw_logging_and_monitor_are_independent_of_decoder(tmp_path):
+    from hornet_can.registry import ID_REGISTRY
+    m = runtime()
+    cfg = m.load_config()
+    cfg.update(interface='virtual', channel='hornet-monitor-'+uuid4().hex,
+               log_directory=str(tmp_path), heartbeat_timeout_s=.5,
+               heartbeat_timeouts_s={'ID_SNS_HEARTBEAT': 1.})
+    bridge = m.Bridge(cfg)
+    peer = can.Bus(interface='virtual', channel=cfg['channel'], ignore_config=True)
+    messages = [can.Message(arbitration_id=aid, data=b'x', is_extended_id=False)
+                for aid in ID_REGISTRY.values()]
+    messages += [can.Message(arbitration_id=0x71, data=b'x', is_extended_id=False, **{f: True})
+                 for f in ('is_remote_frame', 'is_error_frame', 'is_fd')]
+    messages += [can.Message(arbitration_id=0x71, data=b'x', is_extended_id=True),
+                 can.Message(arbitration_id=0x71, data=b'x', dlc=8, is_extended_id=False),
+                 can.Message(arbitration_id=0x501, data=b'old', is_extended_id=False),
+                 can.Message(arbitration_id=0x777, data=b'unknown', is_extended_id=False)]
+    try:
+        assert bridge.status(now=0)['heartbeat']['boards']['ID_THR_HEARTBEAT']['state'] == 'NEVER_SEEN'
+        for message in messages:
+            peer.send(message)
+        assert bridge.poll(now=1) == []
+        status = bridge.status(now=1.6)
+        assert status['heartbeat']['boards']['ID_THR_HEARTBEAT']['state'] == 'TIMED_OUT'
+        assert status['heartbeat']['boards']['ID_THR_HEARTBEAT']['count'] == 1
+        assert status['heartbeat']['boards']['ID_SNS_HEARTBEAT']['state'] == 'RECEIVING'
+        assert status['heartbeat']['counters']['invalid_frames'] == 5
+        assert bridge.assembler is None and not status['tx_permitted']
+        assert peer.recv(timeout=.01) is None
+    finally:
+        bridge.close()
+        peer.shutdown()
+    records = [json.loads(line) for line in bridge.log.path.read_text().splitlines()]
+    assert len(records) == len(messages) == bridge.counters['rx_frames']
+    assert [r['message_name'] for r in records[:len(ID_REGISTRY)]] == list(ID_REGISTRY)
+    assert all(r['message_name'] == 'UNKNOWN' for r in records[-7:-3])
+    assert records[-3]['message_name'] == 'ID_THR_HEARTBEAT'  # malformed payload still raw named ID
+    assert records[-2]['message_name'] == records[-1]['message_name'] == 'UNKNOWN'
+    assert all('team' in r for r in records)
+
+
+@pytest.mark.parametrize('changes', [dict(heartbeat_timeout_s=True), dict(heartbeat_timeout_s=float('nan')),
+    dict(heartbeat_timeouts_s={'ID_JETSON_HEARTBEAT': 2}), dict(heartbeat_timeouts_s=None)])
+def test_config_validates_heartbeat_timeouts(changes):
+    with pytest.raises(ValueError):
+        runtime().validate_config(changes)
 
 
 def test_virtual_transmit_uses_safety_and_receive_errors_latch(tmp_path):
