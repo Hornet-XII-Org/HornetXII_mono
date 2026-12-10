@@ -1,7 +1,9 @@
-# hornet_can — v0.9 receive-first bringup + offline T200 PWM mapping
+# hornet_can — v0.9 receive-first bringup + isolated T3 bench
 
-**Physical application TX is unsupported, including heartbeats and TSTOP. This
-is not an emergency stop or permission to energize actuators.** The application
+**The default receiver/bridge still blocks physical TX, including heartbeat and
+TSTOP. The separate `can_bench` entry point intentionally permits explicit,
+operator-controlled thruster3-only physical bench TX; see `BENCH.md` before use.**
+Neither path is an emergency stop or permission to energize actuators. The application
 never configures pinmux, bitrate, network interfaces or root privileges. An
 active SocketCAN controller may still ACK received traffic: application RX-only
 is **not** hardware listen-only.
@@ -252,7 +254,12 @@ recv is unobservable here; no fsync/rotation/retention policy is provided. Monit
 storage and counters. Dashboard shows separate liveness and decoded status,
 expected/observed rates and errors. TTY redraws; non-TTY appends without ANSI.
 
-## Safety and remaining actuation gates
+## Original receiver/bridge safety and remaining whole-vehicle actuation gates
+
+This section describes the unchanged `Safety`/`Bridge` path, not the separately
+selected `can_bench` implementation documented in **BENCH.md**. No production
+whole-vehicle physical sender is enabled. Existing receiver commands/configs
+remain RX-only. The bench does not use these eight-channel subscriptions.
 
 - Startup DISARMED; no automatic rearm/reconnect-to-armed behavior.
 - Both safety state machine and transport independently block SocketCAN TX;
@@ -340,7 +347,8 @@ python3 -m venv "$HOME/.venvs/hornet-can"
   --seconds 30 --log-directory "$HOME/hornet-can-logs"
 ```
 
-No root/network configuration or transmit bench commands are included. Hardware
+No root/network configuration or transmit bench commands are included in this
+receive-only invocation. Hardware
 owners must establish controller/transceiver/pinmux, safe voltage levels,
 wiring/grounding/termination, power sequencing, permissions and whether actual
 controller listen-only is required. Never attach logic pins to CAN-H/CAN-L.

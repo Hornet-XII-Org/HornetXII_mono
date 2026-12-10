@@ -7,18 +7,19 @@ setup(
     package_data={'hornet_can': ['data/t200/*.csv', 'data/t200/*.json']},
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/hornet_can']),
-        ('share/hornet_can', ['package.xml', 'README.md']),
+        ('share/hornet_can', ['package.xml', 'README.md', 'BENCH.md']),
         ('share/hornet_can/config', glob('config/*.yaml')),
         ('share/hornet_can/launch', glob('launch/*.launch.py')),
     ],
     install_requires=['setuptools', 'python-can>=4.3,<5', 'PyYAML>=6'],
     python_requires='>=3.10',
     maintainer='HornetXII maintainers', maintainer_email='maintainers@example.invalid',
-    description='Receive-first CAN bringup; physical transmit intentionally disabled',
+    description='Receive-first CAN bringup plus isolated explicit T3-only bench sender',
     license='UNLICENSED',
     entry_points={'console_scripts': [
         'can_receive = hornet_can.cli:main',
         'can_virtual_smoke = hornet_can.virtual_smoke:main',
         'can_bridge = hornet_can.ros_node:main',
+        'can_bench = hornet_can.bench_ros:main',
     ]},
 )
