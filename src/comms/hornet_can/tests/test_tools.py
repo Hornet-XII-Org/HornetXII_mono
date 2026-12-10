@@ -92,6 +92,29 @@ def test_dashboard_timeouts_progress_without_traffic(tmp_path, capsys, monkeypat
             peer.shutdown()
 
 
+def test_dashboard_shows_decoded_status_expected_rates_and_scalar_units(tmp_path):
+    from hornet_can.cli import dashboard
+    from hornet_can.runtime import Bridge, load_config
+    from uuid import uuid4
+    import can
+    cfg = load_config()
+    cfg.update(interface='virtual', channel='dash-v08-'+uuid4().hex, log_directory=str(tmp_path))
+    bridge = Bridge(cfg)
+    peer = can.Bus(interface='virtual', channel=cfg['channel'], ignore_config=True)
+    try:
+        peer.send(can.Message(arbitration_id=0x73, data=bytes.fromhex('00070100670100'), is_extended_id=False))
+        peer.send(can.Message(arbitration_id=0x20, data=bytes.fromhex('d20401000000'), is_extended_id=False))
+        bridge.poll(now=1)
+        output = dashboard(bridge.status(now=1))
+        for label in ('expected_Hz', 'decoded', 'BOOTING', 'calibrated, waiting for r',
+                      'depth_m', '1.234', '50', 'unverified'):
+            assert label in output
+        assert 'RECEIVING' in output
+    finally:
+        bridge.close()
+        peer.shutdown()
+
+
 def test_heartbeat_virtual_demo_verifies_counts_states_and_zero_tx(tmp_path, capsys):
     from hornet_can.heartbeat_smoke import main
     assert main(['--log-directory', str(tmp_path)]) == 0
@@ -103,3 +126,8 @@ def test_heartbeat_virtual_demo_verifies_counts_states_and_zero_tx(tmp_path, cap
     assert result['accepted_heartbeats'] == 6 and result['tx_frames'] == 0
     records = [json.loads(line) for line in open(result['raw_log'])]
     assert len(records) == 11
+    assert records[0]['decoded']['applied_seq'] == 42
+    assert records[0]['decoded']['servo1'] is True
+    assert records[2]['decoded']['status'] == 'calibrated, waiting for r'
+    assert records[3]['decoded'] == {'board': 'Power', 'alive': True}
+    assert records[-1]['decoded']['applied_seq'] == 43

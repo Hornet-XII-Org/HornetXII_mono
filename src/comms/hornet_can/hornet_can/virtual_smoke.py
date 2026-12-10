@@ -18,16 +18,16 @@ def main(argv=None):
     channel = 'hornet_bringup_' + uuid4().hex
     cfg = load_config()
     cfg.update(interface='virtual', channel=channel, log_directory=args.log_directory,
-               sensor_protocol_confirmed=True, sensor_ids=[0x301, 0x302, 0x303])
+               sensor_protocol_confirmed=True, sensor_ids=[0x21, 0x22, 0x25])
     bridge = Bridge(cfg)
     peer = can.Bus(interface='virtual', channel=channel, ignore_config=True)
     received = []
     started = time.monotonic()
     try:
         for seq in range(args.samples):
-            frames = [(0x303, struct.pack('<HIH', seq, seq*5000, 0)),
-                      (0x301, struct.pack('<Hhhh', seq, 8192, 0, -8192)),
-                      (0x302, struct.pack('<Hhhh', seq, 655, 0, -655))]
+            frames = [(0x25, struct.pack('<IH', seq*5000, seq)),
+                      (0x21, struct.pack('<3hH', 8192, 0, -8192, seq)),
+                      (0x22, struct.pack('<3hH', 655, 0, -655, seq))]
             for aid, payload in frames:
                 peer.send(can.Message(arbitration_id=aid, data=payload, is_extended_id=False), timeout=.01)
             received.extend(bridge.poll())
@@ -37,7 +37,7 @@ def main(argv=None):
                 received.extend(bridge.poll())
             time.sleep(max(0., started + (seq+1)*.005 - time.monotonic()))
         peer.send(can.Message(arbitration_id=0x777, data=b'unknown', is_extended_id=False))
-        peer.send(can.Message(arbitration_id=0x301, data=b'bad', is_extended_id=False))
+        peer.send(can.Message(arbitration_id=0x21, data=b'bad', is_extended_id=False))
         received.extend(bridge.poll())
         assert peer.recv(timeout=.01) is None, 'bridge unexpectedly transmitted'
         assert len(received) == args.samples, 'incomplete or duplicate samples'
@@ -45,7 +45,10 @@ def main(argv=None):
     finally:
         bridge.close()
         peer.shutdown()
-    assert bridge.log.counters['written'] == args.samples*3 + 5
+    records = [json.loads(line) for line in bridge.log.path.read_text().splitlines()]
+    assert len(records) == bridge.log.counters['written'] == args.samples*3 + 5
+    assert records[0]['decoded'] == {'t_us': 0, 'seq': 0}
+    assert records[-1]['decoded'] is None and records[-1]['decode_error']
     assert bridge.log.counters['dropped'] == 0 and bridge.log.counters['errors'] == 0
     print(json.dumps({'interface': 'virtual', 'channel': channel,
                       'samples': len(received), 'raw_frames': bridge.counters['rx_frames'],

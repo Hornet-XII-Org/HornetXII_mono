@@ -10,13 +10,20 @@ from .runtime import Bridge, load_config
 def dashboard(status):
     def number(value):
         return '-' if value is None else f'{value:.3f}'
-    lines = ['Hornet CAN RX ONLY | provisional timeouts, NOT payload health or safety',
-             'Board     ID   state       age_s   Hz      max_gap_s count DLC changes payload (hex)']
+    lines = ['Hornet CAN RX ONLY | provisional timeouts; liveness is NOT payload health or safety',
+             status['protocol_provenance'],
+             'Board     ID   state       age_s   Hz      max_gap_s count DLC changes payload (hex) expected_Hz decoded']
     for b in status['heartbeat']['boards'].values():
         lines.append(f"{b['board']:9} 0x{b['id']:02X} {b['state']:11} "
                      f"{number(b['age_s']):>7} {number(b['observed_hz']):>7} "
                      f"{number(b['max_gap_s']):>9} {b['count']:5} "
-                     f"{str(b['dlc']):>3} {b['dlc_changes']:7} {b['payload_hex'] if b['payload_hex'] is not None else '-'}")
+                     f"{str(b['dlc']):>3} {b['dlc_changes']:7} {b['payload_hex'] if b['payload_hex'] is not None else '-'} "
+                     f"{b['expected_hz']:>6} {json.dumps(b['decoded']) if b['decoded'] is not None else b['decode_error'] or '-'}")
+    lines.append('Received known IDs only (absence is NOT a health claim): ID name age_s observed_Hz expected_Hz decoded')
+    for name, entry in status['latest'].items():
+        lines.append(f"0x{entry['id']:03X} {name} {number(entry['age_s'])} "
+                     f"{number(entry['observed_hz'])} {entry['expected_hz']} "
+                     f"{json.dumps(entry['decoded']) if entry['decoded'] is not None else entry['decode_error']}")
     lines += [f"raw_log: {status['raw_log']}",
               f"rx={status.get('rx_frames', 0)} rx_errors={status.get('rx_errors', 0)} "
               f"tx={status.get('tx_frames', 0)} monitor={status['heartbeat']['counters']}",

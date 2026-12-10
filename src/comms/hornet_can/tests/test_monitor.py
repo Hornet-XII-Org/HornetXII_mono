@@ -6,12 +6,12 @@ import pytest
 
 def test_confirmed_registry_is_exact_unique_and_names_only_classic_data():
     from hornet_can import registry as r
-    expected = dict(ID_JETSON_THR_ESTOP=0x00, ID_SNS_LEAK=0x01,
+    expected = dict(ID_JETSON_THR_TSTOP=0x00, ID_SNS_LEAK=0x01,
         ID_JETSON_THR_A=0x10, ID_JETSON_THR_B=0x11, ID_JETSON_THR_C=0x12,
         ID_JETSON_THR_SERVO=0x13, ID_JETSON_ACO_CMD=0x18, ID_SNS_DEPTH=0x20,
         ID_SNS_IMU_ACC=0x21, ID_SNS_IMU_GYR=0x22, ID_SNS_MAG=0x23,
-        ID_SNS_HALL=0x24, ID_SNS_IMU_TIME=0x25, ID_ACO_PINGER=0x40,
-        ID_ACO_SNR=0x41, ID_ACO_COMM=0x42, ID_ACO_BEARING=0x43,
+        ID_SNS_HALL=0x24, ID_SNS_IMU_TIME=0x25, ID_ACO_AZIMUTH=0x40,
+        ID_ACO_MAGNITUDE=0x41, ID_ACO_COMM=0x42, ID_ACO_BEARING=0x43,
         ID_POWER_VI1=0x50, ID_POWER_VI2=0x51, ID_JETSON_HEARTBEAT=0x70,
         ID_THR_HEARTBEAT=0x71, ID_SNS_HEARTBEAT=0x72,
         ID_ACO_HEARTBEAT=0x73, ID_POWER_HEARTBEAT=0x74)
@@ -96,6 +96,22 @@ def test_monitor_rejects_invalid_timeout_map(value):
     from hornet_can.monitor import HeartbeatMonitor
     with pytest.raises(ValueError):
         HeartbeatMonitor(timeouts=value)
+
+
+def test_decoded_heartbeat_health_is_separate_from_receive_liveness():
+    from hornet_can.monitor import HeartbeatMonitor
+    m = HeartbeatMonitor()
+    assert m.feed(0x71, bytes.fromhex('037f341234120709'), now=1, dlc=8)
+    b = m.status(1)['boards']['ID_THR_HEARTBEAT']
+    assert b['state'] == 'RECEIVING' and b['decoded']['state'] == 'FAULT'
+    assert b['decoded']['error'] == 127 and len(b['decoded']['problems']) == 7
+    assert b['expected_hz'] == 10 and b['decode_error'] is None
+    assert m.feed(0x71, b'bad', now=2, dlc=3)  # electrical receipt != semantic health
+    b = m.status(2)['boards']['ID_THR_HEARTBEAT']
+    assert b['state'] == 'RECEIVING' and b['decoded'] is None and b['decode_error']
+    assert m.feed(0x74, b'\x00', now=2, dlc=1)
+    b = m.status(2)['boards']['ID_POWER_HEARTBEAT']
+    assert b['expected_hz'] == 20 and b['state'] == 'RECEIVING' and b['decoded']['alive'] is False
 
 
 def test_fresh_monitor_exposes_zero_diagnostic_counters():

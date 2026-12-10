@@ -1,4 +1,4 @@
-"""Pure Python PROPOSED codecs; nothing here confirms the MCU protocol."""
+"""Pure supplied-v0.8 force packing; actual running firmware remains unverified."""
 from dataclasses import dataclass
 import math
 import struct
@@ -28,7 +28,8 @@ def encode_forces(sequence, forces, ids, limits, armed=True):
             raise ValueError('nonfinite or outside configured thrust limit')
         if not -327.68 <= value <= 327.67:
             raise ValueError('int16 range exceeded before quantization')
-        count = round(value * 100)
+        # Vendor protocol cap is independent of actual per-channel safety limits.
+        count = max(-10000, min(10000, round(value / 0.01)))
         if not -32768 <= count <= 32767:
             raise ValueError('int16 overflow')
         if abs(count / 100) > limit:
@@ -36,4 +37,4 @@ def encode_forces(sequence, forces, ids, limits, armed=True):
         counts.append(count)
     return [Frame(ids[0], struct.pack('<Hhhh', sequence, *counts[:3])),
             Frame(ids[1], struct.pack('<Hhhh', sequence, *counts[3:6])),
-            Frame(ids[2], struct.pack('<HhhBB', sequence, *counts[6:], int(armed), 1))]
+            Frame(ids[2], struct.pack('<HhhBB', sequence, *counts[6:], int(armed), 8))]

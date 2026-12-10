@@ -1,0 +1,8 @@
+# Recommended ROS receive-only contract configuration.
+# Supplied electrical test v0.8; running firmware and mounting axes unverified.
+sensor_ids: [0x21, 0x22, 0x25]
+sensor_protocol_confirmed: true
+publish_can_scalars: true
+imu_frame_id: imu_link
+enable_tx: false
+protocol_confirmed: false

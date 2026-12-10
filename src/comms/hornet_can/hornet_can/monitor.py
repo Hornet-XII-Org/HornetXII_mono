@@ -1,7 +1,8 @@
-"""Receive liveness only: opaque payloads, provisional non-safety timeouts."""
+"""Receive liveness independent of supplied-v0.8 semantic payload status."""
 from collections import Counter
 import math
 from .registry import FRAME_FLAGS, OTHER_BOARDS, identify
+from .protocol import decode, EXPECTED_HZ
 
 
 def finite_number(value):
@@ -27,7 +28,9 @@ class HeartbeatMonitor:
         self.boards = {aid: {'board': board, 'id': aid, **identify(aid),
                             'count': 0, 'first_seen_monotonic': None,
                             'last_seen_monotonic': None, 'max_gap_s': None,
-                            'payload_hex': None, 'dlc': None, 'dlc_changes': 0}
+                            'payload_hex': None, 'dlc': None, 'dlc_changes': 0,
+                            'expected_hz': EXPECTED_HZ[aid],
+                            'decoded': None, 'decode_error': None}
                        for aid, board in OTHER_BOARDS.items()}
 
     def feed(self, arbitration_id, data, now, dlc=None, **flags):
@@ -56,6 +59,10 @@ class HeartbeatMonitor:
             b['first_seen_monotonic'] = now
         b['count'] += 1
         b.update(last_seen_monotonic=now, payload_hex=bytes(data).hex(), dlc=dlc)
+        try:
+            b.update(decoded=decode(arbitration_id, data, dlc=dlc), decode_error=None)
+        except ValueError as exc:
+            b.update(decoded=None, decode_error=str(exc))
         self.counters['accepted'] += 1
         return True
 

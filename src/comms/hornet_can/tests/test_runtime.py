@@ -17,7 +17,7 @@ def test_default_config_and_bus_open_are_receive_only(tmp_path):
     cfg = m.load_config()
     assert cfg['interface'] == 'socketcan' and cfg['channel'] == 'can0'
     assert cfg['enable_tx'] is False and cfg['protocol_confirmed'] is False
-    assert cfg['sensor_ids'] == [None]*3 and cfg['thrust_ids'] == [None]*3
+    assert cfg['sensor_ids'] == [0x21, 0x22, 0x25] and cfg['thrust_ids'] == [None]*3
     calls = []
     def factory(**kwargs):
         calls.append(kwargs)
@@ -41,7 +41,7 @@ def test_direct_socketcan_send_is_blocked_even_with_all_flags_enabled(permitted)
     bridge.config = m.validate_config(dict(
         interface='socketcan', enable_tx=True, protocol_confirmed=True,
         heartbeat_layout_confirmed=True, sensor_protocol_confirmed=True,
-        thrust_ids=[0x210, 0x211, 0x212], sensor_ids=[0x301, 0x302, 0x303],
+        thrust_ids=[0x210, 0x211, 0x212], sensor_ids=[0x21, 0x22, 0x25],
         thrust_limits_n=[10.]*8))
     bridge.safety = SimpleNamespace(permitted=permitted)
     bridge.bus = SimpleNamespace(send=lambda *a, **kw: pytest.fail('bus.send reached'))
@@ -54,7 +54,7 @@ def test_virtual_receive_logs_every_frame_and_publishes_complete_only(tmp_path):
     channel = 'hornet-test-' + uuid4().hex
     cfg = m.load_config()
     cfg.update(interface='virtual', channel=channel, log_directory=str(tmp_path),
-               sensor_protocol_confirmed=True, sensor_ids=[0x301, 0x302, 0x303])
+               sensor_protocol_confirmed=True, sensor_ids=[0x21, 0x22, 0x25])
     bridge = m.Bridge(cfg)
     peer = can.Bus(interface='virtual', channel=channel, ignore_config=True)
     samples = []
@@ -62,18 +62,18 @@ def test_virtual_receive_logs_every_frame_and_publishes_complete_only(tmp_path):
     try:
         for seq in range(40):
             # Simulated 200 Hz acquisition ticks, no ROS timer duplicates.
-            for aid, data in [(0x303, struct.pack('<HIH', seq, seq*5000, 0)),
-                              (0x302, struct.pack('<Hhhh', seq, 655, 0, 0)),
-                              (0x301, struct.pack('<Hhhh', seq, 8192, 0, 0))]:
+            for aid, data in [(0x25, struct.pack('<IH', seq*5000, seq)),
+                              (0x22, struct.pack('<3hH', 655, 0, 0, seq)),
+                              (0x21, struct.pack('<3hH', 8192, 0, 0, seq))]:
                 peer.send(can.Message(arbitration_id=aid, data=data, is_extended_id=False))
                 total += 1
             samples.extend(bridge.poll())
         for message in [can.Message(arbitration_id=0x777, data=b'unknown', is_extended_id=False),
-                        can.Message(arbitration_id=0x301, data=b'x', is_extended_id=False),
-                        can.Message(arbitration_id=0x301, data=b'12345678', is_extended_id=True),
-                        can.Message(arbitration_id=0x301, dlc=8, is_remote_frame=True, is_extended_id=False),
-                        can.Message(arbitration_id=0x301, data=b'12345678', is_fd=True, is_extended_id=False),
-                        can.Message(arbitration_id=0x301, data=b'12345678', is_error_frame=True, is_extended_id=False)]:
+                        can.Message(arbitration_id=0x21, data=b'x', is_extended_id=False),
+                        can.Message(arbitration_id=0x21, data=b'12345678', is_extended_id=True),
+                        can.Message(arbitration_id=0x21, dlc=8, is_remote_frame=True, is_extended_id=False),
+                        can.Message(arbitration_id=0x21, data=b'12345678', is_fd=True, is_extended_id=False),
+                        can.Message(arbitration_id=0x21, data=b'12345678', is_error_frame=True, is_extended_id=False)]:
             peer.send(message)
             total += 1
         assert bridge.poll() == []

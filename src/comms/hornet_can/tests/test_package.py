@@ -14,6 +14,19 @@ def test_conservative_packaged_config_matches_runtime_defaults():
     assert cfg['thrust_limits_n'] == [None]*8
 
 
+def test_supplied_contract_recommended_config_explicitly_enables_receive_sensors_only():
+    from hornet_can.runtime import load_config, validate_config
+    import pytest
+    cfg = load_config(ROOT/'config'/'receive-v08.yaml')
+    assert cfg['sensor_ids'] == [0x21, 0x22, 0x25]
+    assert cfg['sensor_protocol_confirmed'] and cfg['publish_can_scalars']
+    assert cfg['imu_frame_id'] == 'imu_link'
+    assert not cfg['enable_tx'] and not cfg['protocol_confirmed']
+    for changes in ({'publish_can_scalars': 'false'}, {'imu_frame_id': ''}, {'imu_frame_id': 0}):
+        with pytest.raises(ValueError):
+            validate_config(changes)
+
+
 def test_ament_package_and_launch_install_contract():
     manifest = ROOT/'package.xml'
     assert manifest.is_file(), 'ROS package manifest missing'

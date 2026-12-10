@@ -7,6 +7,7 @@ import time
 from .core import RESERVED, valid_ids
 from .monitor import HeartbeatMonitor
 from .registry import identify
+from .protocol import decode, EXPECTED_HZ, PROVENANCE
 from .rawlog import SessionLog
 from .safety import Safety
 from .sensor import Assembler
@@ -15,7 +16,8 @@ DEFAULTS = {
     'interface': 'socketcan', 'channel': 'can0',
     'enable_tx': False, 'protocol_confirmed': False,
     'heartbeat_layout_confirmed': False, 'sensor_protocol_confirmed': False,
-    'thrust_ids': [None]*3, 'sensor_ids': [None]*3, 'thrust_limits_n': [None]*8,
+    'thrust_ids': [None]*3, 'sensor_ids': [0x21, 0x22, 0x25], 'thrust_limits_n': [None]*8,
+    'publish_can_scalars': False, 'imu_frame_id': 'imu_link',
     'command_timeout_s': .1, 'max_skew_s': .02, 'command_period_s': .02,
     'imu_assembly_timeout_s': .025, 'imu_pending_capacity': 32,
     'log_directory': '~/.ros/hornet_can/logs', 'log_queue_size': 4096,
@@ -45,9 +47,11 @@ def validate_config(config):
     HeartbeatMonitor(cfg['heartbeat_timeout_s'], cfg['heartbeat_timeouts_s'])
     if cfg['interface'] not in ('socketcan', 'virtual') or not isinstance(cfg['channel'], str) or not cfg['channel']:
         raise ValueError('only explicit socketcan/virtual channel supported')
-    for key in ('enable_tx', 'protocol_confirmed', 'heartbeat_layout_confirmed', 'sensor_protocol_confirmed'):
+    for key in ('enable_tx', 'protocol_confirmed', 'heartbeat_layout_confirmed', 'sensor_protocol_confirmed', 'publish_can_scalars'):
         if type(cfg[key]) is not bool:
             raise ValueError(key + ' must be a boolean')
+    if not isinstance(cfg['imu_frame_id'], str) or not cfg['imu_frame_id'].strip():
+        raise ValueError('imu_frame_id must be a nonempty string')
     configured = []
     for key in ('thrust_ids', 'sensor_ids'):
         ids = cfg[key]
@@ -96,6 +100,8 @@ class Bridge:
         self.config = validate_config(config)
         self.heartbeat = HeartbeatMonitor(self.config['heartbeat_timeout_s'], self.config['heartbeat_timeouts_s'])
         self.counters = Counter()
+        self.latest = {}  # known classic IDs only: bounded by the registry
+        self.decoded_events = []  # current poll only: bounded by rx_batch_size
         self.io_fault = False
         self.closed = False
         self.log = SessionLog(self.config['log_directory'], self.config['log_queue_size'])
@@ -118,6 +124,7 @@ class Bridge:
         self.counters['tx_frames'] += 1
 
     def poll(self, now=None):
+        self.decoded_events = []
         if self.closed or self.io_fault:
             return []
         samples = []
@@ -135,10 +142,28 @@ class Bridge:
             self.counters['rx_frames'] += 1
             receive_wall_ns = time.time_ns()
             flags = {k: bool(getattr(msg, k)) for k in ('is_extended_id', 'is_remote_frame', 'is_fd', 'is_error_frame')}
-            self.log.record({'host_wall_ns': time.time_ns(), 'host_monotonic_ns': time.monotonic_ns(),
-                             'bus_timestamp': msg.timestamp, 'id': msg.arbitration_id,
-                             'dlc': msg.dlc, 'data': bytes(msg.data).hex(), **flags,
-                             **identify(msg.arbitration_id, **flags)})
+            record = {'host_wall_ns': receive_wall_ns, 'host_monotonic_ns': time.monotonic_ns(),
+                      'bus_timestamp': msg.timestamp, 'id': msg.arbitration_id,
+                      'dlc': msg.dlc, 'data': bytes(msg.data).hex(), **flags,
+                      **identify(msg.arbitration_id, **flags), 'protocol_provenance': PROVENANCE,
+                      'decoded': None, 'decode_error': None}
+            try:
+                record['decoded'] = decode(msg.arbitration_id, msg.data, dlc=msg.dlc, **flags)
+            except ValueError as exc:
+                record['decode_error'] = str(exc)
+                self.counters['decode_errors'] += 1
+            # Retain every delivered raw frame even when type/DLC/semantic decoding fails.
+            self.log.record(record)
+            if (record['message_name'] != 'UNKNOWN' and msg.dlc == len(msg.data)
+                    and 0 <= msg.dlc <= 8):
+                name = record['message_name']
+                old = self.latest.get(name)
+                self.latest[name] = {**record, 'last_receive_monotonic': received,
+                    'first_receive_monotonic': old['first_receive_monotonic'] if old else received,
+                    'count': old['count'] + 1 if old else 1,
+                    'expected_hz': EXPECTED_HZ[msg.arbitration_id]}
+                if record['decode_error'] is None:
+                    self.decoded_events.append({**record, 'receive_monotonic': received})
             self.heartbeat.feed(msg.arbitration_id, msg.data, received, dlc=msg.dlc, **flags)
             if self.assembler:
                 sample = self.assembler.feed(msg.arbitration_id, msg.data, received, dlc=msg.dlc, **flags)
@@ -149,11 +174,19 @@ class Bridge:
         return samples
 
     def status(self, now=None):
+        now = time.monotonic() if now is None else now
+        latest = {}
+        for name, entry in self.latest.items():
+            elapsed = entry['last_receive_monotonic'] - entry['first_receive_monotonic']
+            hz = (entry['count']-1)/elapsed if elapsed > 0 else None
+            latest[name] = {**entry, 'age_s': now - entry['last_receive_monotonic'],
+                            'observed_hz': hz if hz is None or math.isfinite(hz) else None}
         return {**dict(self.counters), 'state': self.safety.state, 'reason': self.safety.reason,
                 'tx_permitted': self.safety.permitted, 'raw_log': str(self.log.path),
+                'protocol_provenance': PROVENANCE, 'latest': latest,
                 'log': dict(self.log.counters), 'log_error': self.log.last_error,
                 'sensor': dict(self.assembler.counters) if self.assembler else {},
-                'heartbeat': self.heartbeat.status(time.monotonic() if now is None else now)}
+                'heartbeat': self.heartbeat.status(now)}
 
     def close(self):
         if self.closed:
