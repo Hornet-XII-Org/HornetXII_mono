@@ -1,4 +1,4 @@
-"""Self-contained vendor-v0.8 wire fixtures; no supplier imports or hardware."""
+"""Self-contained vendor-v0.9 wire fixtures; no supplier imports or hardware."""
 import struct
 import pytest
 from hornet_can.core import encode_forces
@@ -7,10 +7,10 @@ from hornet_can.core import encode_forces
 SCALARS = [
     (0x00, b'\x01', {'stop': True}),
     (0x01, struct.pack('<BI', 1, 0xffffffff), {'leak': True, 't_us': 0xffffffff}),
-    (0x10, struct.pack('<H3h', 7, 100, -200, 300), {'seq': 7, 'T1_N': 1., 'T2_N': -2., 'T3_N': 3.}),
-    (0x11, struct.pack('<H3h', 7, 400, 500, 600), {'seq': 7, 'T4_N': 4., 'T5_N': 5., 'T6_N': 6.}),
-    (0x12, struct.pack('<H2hBB', 7, 700, 800, 1, 8), {'seq': 7, 'T7_N': 7., 'T8_N': 8., 'arm': True, 'version': 8}),
-    (0x13, struct.pack('<HHHBB', 7, 1500, 1600, 3, 8), {'seq': 7, 'servo1_us': 1500, 'servo2_us': 1600, 'servo1_on': True, 'servo2_on': True, 'version': 8}),
+    (0x10, struct.pack('<H3H', 7, 1100, 1500, 1900), {'seq': 7, 'T1_pwm_us': 1100, 'T2_pwm_us': 1500, 'T3_pwm_us': 1900}),
+    (0x11, struct.pack('<H3H', 7, 1400, 1500, 1600), {'seq': 7, 'T4_pwm_us': 1400, 'T5_pwm_us': 1500, 'T6_pwm_us': 1600}),
+    (0x12, struct.pack('<H2HBB', 7, 1500, 1600, 1, 9), {'seq': 7, 'T7_pwm_us': 1500, 'T8_pwm_us': 1600, 'arm': True, 'version': 9}),
+    (0x13, struct.pack('<HHHBB', 7, 0, 0, 3, 9), {'seq': 7, 'servo1_trigger': True, 'hinge': 1, 'version': 9}),
     (0x18, b'g\x09', {'cmd': 'g', 'name': 'calibrate', 'seq': 9}),
     (0x18, b'B\x09\x78\x56\x34\x12', {'cmd': 'B', 'name': 'reboot', 'seq': 9, 'request_id': 0x12345678}),
     (0x20, struct.pack('<HI', 1234, 99), {'depth_m': 1.234, 't_us': 99}),
@@ -111,7 +111,7 @@ def test_virtual_runtime_decodes_logs_and_bounds_latest_without_enabling_imu(tmp
     from hornet_can.runtime import Bridge, load_config
     from hornet_can.registry import ID_REGISTRY
     cfg = load_config()
-    cfg.update(interface='virtual', channel='v08-'+uuid4().hex, log_directory=str(tmp_path))
+    cfg.update(interface='virtual', channel='v09-'+uuid4().hex, log_directory=str(tmp_path))
     bridge = Bridge(cfg)
     peer = can.Bus(interface='virtual', channel=cfg['channel'], ignore_config=True)
     fixtures = SCALARS + [(0x71, bytes.fromhex('0120341209000000'), {}),
@@ -155,12 +155,7 @@ def test_virtual_runtime_decodes_logs_and_bounds_latest_without_enabling_imu(tmp
     assert all('protocol_provenance' in r for r in records)
 
 
-def test_force_protocol_cap_still_requires_actual_limits():
-    frames = encode_forces(0x1234, [101, -101, 1.005, 0, 0, 0, 100, -100],
-                           [0x10, 0x11, 0x12], [110]*8)
-    assert frames[0].data == struct.pack('<H3h', 0x1234, 10000, -10000, 100)
-    assert frames[2].data == bytes.fromhex('34121027f0d80108')
-    with pytest.raises(ValueError):
-        encode_forces(0, [11]*8, [0x10, 0x11, 0x12], [10]*8)
-    with pytest.raises((ValueError, TypeError)):
-        encode_forces(0, [1]*8, [0x10, 0x11, 0x12], [None]*8)
+def test_v08_force_api_fails_closed_instead_of_clipping_or_relabeling():
+    for forces, limits in [([101,-101,1.005,0,0,0,100,-100],[110]*8),([11]*8,[10]*8),([1]*8,[None]*8)]:
+        with pytest.raises(ValueError, match='explicit thrust mapping'):
+            encode_forces(0, forces, [0x10,0x11,0x12], limits)

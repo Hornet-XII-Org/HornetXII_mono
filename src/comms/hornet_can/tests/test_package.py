@@ -17,7 +17,7 @@ def test_conservative_packaged_config_matches_runtime_defaults():
 def test_supplied_contract_recommended_config_explicitly_enables_receive_sensors_only():
     from hornet_can.runtime import load_config, validate_config
     import pytest
-    cfg = load_config(ROOT/'config'/'receive-v08.yaml')
+    cfg = load_config(ROOT/'config'/'receive-v09.yaml')
     assert cfg['sensor_ids'] == [0x21, 0x22, 0x25]
     assert cfg['sensor_protocol_confirmed'] and cfg['publish_can_scalars']
     assert cfg['imu_frame_id'] == 'imu_link'

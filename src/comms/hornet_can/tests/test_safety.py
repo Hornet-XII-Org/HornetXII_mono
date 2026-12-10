@@ -9,8 +9,8 @@ def module():
 
 
 def config(**changes):
-    cfg = dict(enable_tx=True, protocol_confirmed=True, interface='virtual',
-               thrust_ids=[0x210, 0x211, 0x212], thrust_limits_n=[10.]*8,
+    cfg = dict(thruster_voltage_v=16., pwm_min_us=1100, pwm_max_us=1900, enable_tx=True, protocol_confirmed=True, interface='virtual',
+               thrust_ids=[0x10, 0x11, 0x12], thrust_limits_n=[10.]*8,
                command_timeout_s=.1, max_skew_s=.02, heartbeat_layout_confirmed=True)
     cfg.update(changes)
     return cfg
@@ -38,11 +38,11 @@ def test_all_channels_after_arm_fresh_and_coherent():
         s.update(i, 2, 0)
     assert s.arm(1)
     s.tick(1.01)
-    assert not any(f.arbitration_id == 0x210 for f in sent)
+    assert not any(f.arbitration_id == 0x10 for f in sent)
     for i in range(8):
         s.update(i, i, 1.02)
     s.tick(1.03)
-    assert [f.arbitration_id for f in sent[-3:]] == [0x210, 0x211, 0x212]
+    assert [f.arbitration_id for f in sent[-3:]] == [0x10, 0x11, 0x12]
     s.tick(1.2)
     assert s.state == 'FAULT' and not s.arm(1.21)
     count = len(sent)
@@ -50,7 +50,7 @@ def test_all_channels_after_arm_fresh_and_coherent():
     assert len(sent) == count
     s.disarm()
     assert s.state == 'FAULT'
-    assert sent[-1].data[-2:] == bytes([0, 8])
+    assert sent[-1].data[-2:] == bytes([0, 9])
 
 
 @pytest.mark.parametrize('kind', ['nan', 'limit', 'skew', 'send'])
@@ -115,7 +115,7 @@ def test_late_first_vector_faults_without_an_intervening_tick(early_channels):
         s.update(i, 1, 1)
     s.tick(1)
     assert s.state == 'FAULT'
-    assert sent == []
+    assert len(sent) == 3 and sent[-1].data[-2:] == bytes([0,9])
     s.disarm()
     count = len(sent)
     assert not s.arm(1.01)
@@ -137,6 +137,7 @@ def test_on_time_first_vector_allows_later_refresh_before_first_tick():
 
 
 def test_command_huge_finite_overflow_is_rejected_cleanly():
-    from hornet_can.core import encode_forces
-    with pytest.raises(ValueError):
-        encode_forces(0, [1e308]*8, [0x210, 0x211, 0x212], [1e308]*8)
+    s = module().Safety(config(), lambda f: None)
+    assert s.arm(0)
+    s.update(0,1e308,.01)
+    assert s.state == 'FAULT'

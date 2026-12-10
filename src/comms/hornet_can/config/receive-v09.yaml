@@ -1,0 +1,8 @@
+# Recommended ROS receive-only contract configuration.
+# Supplied HORNET_CAN_Software_Notes_v0.9.pdf; flashed firmware/axes unverified.
+sensor_ids: [0x21, 0x22, 0x25]
+sensor_protocol_confirmed: true
+publish_can_scalars: true
+imu_frame_id: imu_link
+enable_tx: false
+protocol_confirmed: false

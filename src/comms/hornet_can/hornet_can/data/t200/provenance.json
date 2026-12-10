@@ -1,0 +1,42 @@
+{
+  "attribution": "Blue Robotics T200 public performance data, September 2019, 10\u201320 V; numerical CSVs supplied by user. Static open-water model, not vehicle calibration.",
+  "kgf_to_n": 9.80665,
+  "sources": [
+    {
+      "voltage": 10,
+      "filename": "T200-Public-Performance-Data-10-20V-September-2019-10 V.csv",
+      "sha256": "0005e7e171280241c8eab2a88bfffa423d09a39f2d67ed3e4f9d8804634cbcd0",
+      "rows": 201
+    },
+    {
+      "voltage": 12,
+      "filename": "T200-Public-Performance-Data-10-20V-September-2019-12 V.csv",
+      "sha256": "779624e23d07cd322cce21a084de7b8faa8d05f762ff404acd237398642a492a",
+      "rows": 201
+    },
+    {
+      "voltage": 14,
+      "filename": "T200-Public-Performance-Data-10-20V-September-2019-14 V.csv",
+      "sha256": "851bc0ad29c2816f1b6a0e714aa671ba35d453df4f9f20942c7fceba84652cf9",
+      "rows": 201
+    },
+    {
+      "voltage": 16,
+      "filename": "T200-Public-Performance-Data-10-20V-September-2019-16 V.csv",
+      "sha256": "f89c2f7c3f767728cd49b4896a6532b0d9778acb243bd578a2a204cd55038216",
+      "rows": 201
+    },
+    {
+      "voltage": 18,
+      "filename": "T200-Public-Performance-Data-10-20V-September-2019-18 V.csv",
+      "sha256": "9970c047ea5c31fe18e357f3652c5c0487db34212c8cc6c7efaa64a6fa56d7a9",
+      "rows": 201
+    },
+    {
+      "voltage": 20,
+      "filename": "T200-Public-Performance-Data-10-20V-September-2019-20 V.csv",
+      "sha256": "071f785d222e835c8bcfa3d7cda081dfe2b7b505377d3add8e6639ec9f8d9959",
+      "rows": 201
+    }
+  ]
+}

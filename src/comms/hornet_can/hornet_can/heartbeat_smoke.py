@@ -1,4 +1,4 @@
-"""In-memory virtual ONLY: synthetic supplied-v0.8 wire bytes and deterministic receive times.
+"""In-memory virtual ONLY: synthetic supplied-v0.9 wire bytes and deterministic receive times.
 
 No physical/channel/interface option is accepted. This is NOT firmware traffic.
 """

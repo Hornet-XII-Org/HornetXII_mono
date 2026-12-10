@@ -41,12 +41,12 @@ def test_direct_socketcan_send_is_blocked_even_with_all_flags_enabled(permitted)
     bridge.config = m.validate_config(dict(
         interface='socketcan', enable_tx=True, protocol_confirmed=True,
         heartbeat_layout_confirmed=True, sensor_protocol_confirmed=True,
-        thrust_ids=[0x210, 0x211, 0x212], sensor_ids=[0x21, 0x22, 0x25],
+        thrust_ids=[0x10, 0x11, 0x12], sensor_ids=[0x21, 0x22, 0x25],
         thrust_limits_n=[10.]*8))
     bridge.safety = SimpleNamespace(permitted=permitted)
     bridge.bus = SimpleNamespace(send=lambda *a, **kw: pytest.fail('bus.send reached'))
     with pytest.raises(PermissionError, match='physical TX is intentionally unsupported'):
-        bridge._send(Frame(0x210, bytes(8)))
+        bridge._send(Frame(0x10, bytes(8)))
 
 
 def test_virtual_receive_logs_every_frame_and_publishes_complete_only(tmp_path):
@@ -146,7 +146,7 @@ def test_virtual_transmit_uses_safety_and_receive_errors_latch(tmp_path):
     m = runtime()
     cfg = m.load_config()
     cfg.update(interface='virtual', channel='hornet-tx-' + uuid4().hex, log_directory=str(tmp_path),
-               enable_tx=True, protocol_confirmed=True, thrust_ids=[0x210, 0x211, 0x212], thrust_limits_n=[10.]*8)
+               thruster_voltage_v=16., enable_tx=True, protocol_confirmed=True, thrust_ids=[0x10, 0x11, 0x12], thrust_limits_n=[10.]*8)
     bridge = m.Bridge(cfg)
     peer = can.Bus(interface='virtual', channel=cfg['channel'], ignore_config=True)
     try:
@@ -155,7 +155,7 @@ def test_virtual_transmit_uses_safety_and_receive_errors_latch(tmp_path):
             bridge.safety.update(i, 1, 1.01)
         bridge.poll(now=1.02)
         received = [peer.recv(timeout=.1) for _ in range(3)]
-        assert [f.arbitration_id for f in received] == [0x210, 0x211, 0x212]
+        assert [f.arbitration_id for f in received] == [0x10, 0x11, 0x12]
         bridge.bus.shutdown()  # real python-can receive error, not fake API response
         assert bridge.poll(now=1.03) == []
         assert bridge.safety.state == 'FAULT'
