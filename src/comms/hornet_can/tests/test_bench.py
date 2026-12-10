@@ -21,6 +21,33 @@ def test_selector_requires_exact_integer_1_to_8(thruster):
         BenchConfig(voltage=16, thruster=thruster)
 
 
+@pytest.mark.parametrize('channels', [(1, 2, 3, 4), (3, 4), (6, 7, 8), (1, 4, 7, 8), (8, 7, 4, 1)])
+def test_group_config_copies_and_canonicalizes_immutable_mask(channels):
+    from dataclasses import FrozenInstanceError
+    from hornet_can.bench import BenchConfig
+    original = list(channels)
+    config = BenchConfig(voltage=16, thrusters=original)
+    original.clear()
+    assert config.thrusters == config.selected_channels == tuple(sorted(channels))
+    with pytest.raises(FrozenInstanceError):
+        config.thrusters = (1, 2)
+    assert BenchConfig(voltage=16).selected_channels == (3,)
+
+
+@pytest.mark.parametrize('channels', [[], [1], [1, 1], [True, 2], [1., 2], ['1', 2],
+                                       [0, 2], [1, 9], [1, 2, 3, 4, 5], {1, 2}, '12'])
+def test_invalid_group_is_rejected(channels):
+    from hornet_can.bench import BenchConfig
+    with pytest.raises(ValueError, match='thruster'):
+        BenchConfig(voltage=16, thrusters=channels)
+
+
+def test_nondefault_single_and_group_are_ambiguous():
+    from hornet_can.bench import BenchConfig
+    with pytest.raises(ValueError, match='thruster'):
+        BenchConfig(voltage=16, thruster=4, thrusters=(1, 2))
+
+
 def test_config_requires_explicit_hardware_and_voltage():
     from hornet_can.bench import BenchConfig
     assert BenchConfig(voltage=16).interface == 'virtual'
@@ -86,10 +113,11 @@ def test_neutral_ack_handshake_then_only_t3_accepts_fresh_newtons():
 @pytest.mark.parametrize('hazard', ['nan', 'limit', 'timeout', 'duration', 'lost', 'stalled_ack',
                                     'reboot', 'version', 'power', 'unknown', 'malformed',
                                     'handshake_timeout', 'scheduler', 'stop'])
-@pytest.mark.parametrize('thruster', range(1, 9))
+@pytest.mark.parametrize('thruster', [*range(1, 9), (1, 2, 3, 4), (3, 4), (6, 7, 8), (1, 4, 7, 8)])
 def test_hazards_latch_neutral_stop_and_cannot_rearm(hazard, thruster):
     from hornet_can.bench import BenchConfig, BenchController
-    c = BenchController(BenchConfig(voltage=16, max_active_s=.12, thruster=thruster), 0.)
+    selection = dict(thrusters=thruster) if isinstance(thruster, tuple) else dict(thruster=thruster)
+    c = BenchController(BenchConfig(voltage=16, max_active_s=.12, **selection), 0.)
     if hazard == 'handshake_timeout':
         cycle(c, 0.)
         assert c.arm(.002)[0]
@@ -112,7 +140,7 @@ def test_hazards_latch_neutral_stop_and_cannot_rearm(hazard, thruster):
             c.tick(.2)
         else:
             # Fresh commands/heartbeats independently suppress other deadlines.
-            c.config = BenchConfig(voltage=16, max_active_s=2., thruster=thruster) if hazard != 'duration' else c.config
+            c.config = BenchConfig(voltage=16, max_active_s=2., **selection) if hazard != 'duration' else c.config
             frozen = c.seq
             for i in range(3, 31):
                 t = i*.02
@@ -198,6 +226,44 @@ def test_only_selected_wire_slot_moves_across_all_part_boundaries(thruster, mode
     assert frames[0x12] == struct.pack('<3HBB', c.seq, *vector[6:], 1, 9)
     assert frames[0x13] == struct.pack('<3HBB', c.seq, 0, 0, 0, 9)
     assert c.history[-1]['vector'] == tuple(vector)
+
+
+@pytest.mark.parametrize('channels', [(1, 2, 3, 4), (3, 4), (6, 7, 8), (1, 4, 7, 8), (8, 7, 4, 1)])
+@pytest.mark.parametrize('mode,value,expected', [('pwm', 1400, 1400), ('pwm', 1600, 1600), ('newtons', 1., 1544)])
+def test_shared_group_scalar_changes_only_mask_slots(channels, mode, value, expected):
+    from hornet_can.bench import BenchConfig, BenchController
+    c = BenchController(BenchConfig(voltage=16, thrusters=channels, input_mode=mode), 0.)
+    ready(c)
+    assert all(r['vector'] == (1500,)*8 for r in c.history)
+    assert c.command(value, .05)
+    frames = cycle(c, .06, 0)
+    vector = tuple(expected if n in channels else 1500 for n in range(1, 9))
+    assert frames[0x10] == struct.pack('<4H', c.seq, *vector[:3])
+    assert frames[0x11] == struct.pack('<4H', c.seq, *vector[3:6])
+    assert frames[0x12] == struct.pack('<3HBB', c.seq, *vector[6:], 1, 9)
+    assert frames[0x13] == struct.pack('<3HBB', c.seq, 0, 0, 0, 9)
+    assert c.history[-1]['vector'] == vector
+
+
+@pytest.mark.parametrize('duration', [2., 5.])
+@pytest.mark.parametrize('mode,nonzero,zero', [('pwm', 1600, 1500), ('newtons', 1., 0.)])
+def test_group_zero_and_nonzero_updates_cannot_extend_first_pulse(duration, mode, nonzero, zero):
+    from hornet_can.bench import BenchConfig, BenchController
+    c = BenchController(BenchConfig(voltage=16, thrusters=(1, 2, 3, 4),
+                                   input_mode=mode, max_active_s=duration), 0.)
+    ready(c)
+    assert c.command(nonzero, .05)
+    for i in range(3, int((duration+.05)/.02)+2):
+        t = i*.02
+        c.command(zero if i % 2 else nonzero, t)
+        frames = cycle(c, t, 0)
+        if c.state == 'FAULT':
+            break
+    assert c.state == 'FAULT' and 'duration' in c.reason
+    assert c.active_since == .05
+    assert frames[0] == b'\x01'
+    assert frames[0x12][6] == 0
+    assert c.pwm == 1500
 
 
 def test_direct_pwm_mode_is_explicit_and_same_mask_and_finite_duration():

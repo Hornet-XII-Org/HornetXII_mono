@@ -4,6 +4,19 @@ import pytest
 
 
 @pytest.mark.skipif(importlib.util.find_spec('rclpy') is None, reason='requires ROS Jazzy rclpy')
+@pytest.mark.parametrize('mode', ['newtons', 'pwm'])
+def test_actual_ros_group_pipeline(tmp_path, mode):
+    from hornet_can.bench_ros_smoke import run
+    result = run(str(tmp_path), input_mode=mode, thrusters=(1, 2, 3, 4))
+    assert result['state'] == 'FAULT'
+    assert result['selected_thrusters'] == [1, 2, 3, 4]
+    assert result['selected_thruster'] is None
+    assert result['nonneutral_t3_frames'] > 0
+    assert result['only_selected_non_neutral']
+    assert result['other_thrusters_neutral']
+
+
+@pytest.mark.skipif(importlib.util.find_spec('rclpy') is None, reason='requires ROS Jazzy rclpy')
 @pytest.mark.parametrize('thruster', range(1, 9))
 @pytest.mark.parametrize('mode', ['newtons', 'pwm'])
 def test_ros_subscribes_only_selected_channel_and_mode(tmp_path, thruster, mode):

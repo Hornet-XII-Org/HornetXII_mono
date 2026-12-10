@@ -17,6 +17,27 @@ def test_cli_rejects_invalid_selector(value):
         parse_config(['--voltage', '16', '--thruster', value])
 
 
+def test_cli_explicit_group_canonicalized_without_conflicting_single():
+    from hornet_can.bench_ros import parse_config
+    cfg = parse_config(['--voltage', '16', '--thrusters', '4', '3', '2', '1'])
+    assert cfg.selected_channels == (1, 2, 3, 4)
+    assert cfg.thruster == 3
+
+
+@pytest.mark.parametrize('selection', [[], ['1'], ['1', '1'], ['1', '2', '3', '4', '5'],
+                                       ['0', '2'], ['3.0', '2'], ['true', '2']])
+def test_cli_rejects_invalid_group(selection):
+    from hornet_can.bench_ros import parse_config
+    with pytest.raises(SystemExit):
+        parse_config(['--voltage', '16', '--thrusters', *selection])
+
+
+def test_cli_single_and_group_flags_are_mutually_exclusive():
+    from hornet_can.bench_ros import parse_config
+    with pytest.raises(SystemExit):
+        parse_config(['--voltage', '16', '--thruster', '3', '--thrusters', '1', '2'])
+
+
 def test_bench_cli_is_explicit_and_rejects_hardware_before_ros_import():
     from hornet_can.bench_ros import parse_config, create_node
     assert callable(create_node)
