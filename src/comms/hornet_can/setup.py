@@ -14,7 +14,7 @@ setup(
     install_requires=['setuptools', 'python-can>=4.3,<5', 'PyYAML>=6'],
     python_requires='>=3.10',
     maintainer='HornetXII maintainers', maintainer_email='maintainers@example.invalid',
-    description='Receive-first CAN bringup plus isolated explicit T3-only bench sender',
+    description='Receive-first CAN bringup plus isolated startup-selected single-thruster bench sender',
     license='UNLICENSED',
     entry_points={'console_scripts': [
         'can_receive = hornet_can.cli:main',

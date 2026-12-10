@@ -1,14 +1,29 @@
-# hornet_can — v0.9 receive-first bringup + isolated T3 bench
+# hornet_can — v0.9 receive-first bringup + isolated single-thruster bench
 
 **The default receiver/bridge still blocks physical TX, including heartbeat and
 TSTOP. The separate `can_bench` entry point intentionally permits explicit,
-operator-controlled thruster3-only physical bench TX; see `BENCH.md` before use.**
+operator-controlled single-thruster physical bench TX; see `BENCH.md` before use.**
 Neither path is an emergency stop or permission to energize actuators. The application
 never configures pinmux, bitrate, network interfaces or root privileges. An
 active SocketCAN controller may still ACK received traffic: application RX-only
 is **not** hardware listen-only.
 
 ## Provenance and scope
+
+The isolated bench accepts startup-only `--thruster N`, exact integer **1..8**,
+default **3** for compatibility. It subscribes only to the selected channel and
+chosen input mode: `/hornet/thruster{N}/cmd_thrust` (newtons) or
+`/comms/bench/thruster{N}/pwm_us` (`--input-mode pwm`). All seven other outputs
+remain 1500 µs, including on faults. No runtime selector or all-thruster enable
+exists: **stop the node and old publisher before changing N**, then repeat the
+neutral/arm/READY handshake. Status reports `selected_thruster` and
+`pwm_selected_us`; legacy `pwm_t3_us` is 1500 unless N=3.
+
+Numbering means **wire labels only**: 1/2/3 → A (0x010), 4/5/6 → B (0x011),
+7/8 → C (0x012); it does not prove physical connector/motor numbering or signs.
+`BENCH.md` includes the full byte mapping and a channel-4-only installation and
+operator example (`--thruster 4`, publish only to the corresponding channel-4
+topic after READY). Voltage selection and static limits are unchanged.
 
 The authoritative contract is the user-supplied `HORNET_CAN_Software_Notes_v0.9.pdf`
 (10 Dec 2026), read in full. Its SHA-256 is:

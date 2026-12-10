@@ -21,8 +21,11 @@ class BenchConfig:
     max_pwm_offset: int = 100
     max_active_s: float = 2.
     log_directory: str = '~/.ros/hornet_can/bench'
+    thruster: int = 3
 
     def __post_init__(self):
+        if type(self.thruster) is not int or not 1 <= self.thruster <= 8:
+            raise ValueError('thruster must be an integer 1..8')
         if self.interface not in ('virtual', 'socketcan'):
             raise ValueError('only classic virtual/socketcan supported')
         if type(self.enable_hardware) is not bool:
@@ -207,6 +210,8 @@ class BenchController:
         arm = self.state in ('ARMING', 'RELEASING', 'READY', 'RUNNING')
         stop = self.state not in ('RELEASING', 'READY', 'RUNNING')
         pwm = self.pwm if self.state == 'RUNNING' else 1500
+        pulses = [1500]*8
+        pulses[self.config.thruster-1] = pwm
         frames = []
         if now + 1e-9 >= self.next_slow:
             frames.extend([(0, bytes([int(stop)])), (0x70, struct.pack('<BBH',
@@ -215,8 +220,8 @@ class BenchController:
             self.next_slow += .1
             if self.next_slow <= now:
                 self.next_slow = now + .1  # skip missed slots, never catch up
-        frames.extend([(0x10, struct.pack('<4H', seq, 1500, 1500, pwm)),
-                       (0x11, struct.pack('<4H', seq, 1500, 1500, 1500)),
-                       (0x12, struct.pack('<3HBB', seq, 1500, 1500, int(arm), 9)),
+        frames.extend([(0x10, struct.pack('<4H', seq, *pulses[:3])),
+                       (0x11, struct.pack('<4H', seq, *pulses[3:6])),
+                       (0x12, struct.pack('<3HBB', seq, *pulses[6:], int(arm), 9)),
                        (0x13, struct.pack('<3HBB', seq, 0, 0, 0, 9))])
         return frames

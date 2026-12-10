@@ -3,6 +3,24 @@ import struct
 import pytest
 
 
+@pytest.mark.parametrize('thruster', range(1, 9))
+def test_startup_selector_is_frozen(thruster):
+    from dataclasses import FrozenInstanceError
+    from hornet_can.bench import BenchConfig
+    assert BenchConfig(voltage=16).thruster == 3
+    config = BenchConfig(voltage=16, thruster=thruster)
+    assert config.thruster == thruster
+    with pytest.raises(FrozenInstanceError):
+        config.thruster = 3
+
+
+@pytest.mark.parametrize('thruster', [True, False, 1., 3., '3', None, 0, -1, 9])
+def test_selector_requires_exact_integer_1_to_8(thruster):
+    from hornet_can.bench import BenchConfig
+    with pytest.raises(ValueError, match='thruster'):
+        BenchConfig(voltage=16, thruster=thruster)
+
+
 def test_config_requires_explicit_hardware_and_voltage():
     from hornet_can.bench import BenchConfig
     assert BenchConfig(voltage=16).interface == 'virtual'
@@ -68,9 +86,10 @@ def test_neutral_ack_handshake_then_only_t3_accepts_fresh_newtons():
 @pytest.mark.parametrize('hazard', ['nan', 'limit', 'timeout', 'duration', 'lost', 'stalled_ack',
                                     'reboot', 'version', 'power', 'unknown', 'malformed',
                                     'handshake_timeout', 'scheduler', 'stop'])
-def test_hazards_latch_neutral_stop_and_cannot_rearm(hazard):
+@pytest.mark.parametrize('thruster', range(1, 9))
+def test_hazards_latch_neutral_stop_and_cannot_rearm(hazard, thruster):
     from hornet_can.bench import BenchConfig, BenchController
-    c = BenchController(BenchConfig(voltage=16, max_active_s=.12), 0.)
+    c = BenchController(BenchConfig(voltage=16, max_active_s=.12, thruster=thruster), 0.)
     if hazard == 'handshake_timeout':
         cycle(c, 0.)
         assert c.arm(.002)[0]
@@ -93,7 +112,7 @@ def test_hazards_latch_neutral_stop_and_cannot_rearm(hazard):
             c.tick(.2)
         else:
             # Fresh commands/heartbeats independently suppress other deadlines.
-            c.config = BenchConfig(voltage=16, max_active_s=2.) if hazard != 'duration' else c.config
+            c.config = BenchConfig(voltage=16, max_active_s=2., thruster=thruster) if hazard != 'duration' else c.config
             frozen = c.seq
             for i in range(3, 31):
                 t = i*.02
@@ -111,6 +130,8 @@ def test_hazards_latch_neutral_stop_and_cannot_rearm(hazard):
     frames = dict(c.tick(.9))
     assert frames[0] == b'\x01'
     assert struct.unpack('<4H', frames[0x10])[1:] == (1500,)*3
+    assert struct.unpack('<4H', frames[0x11])[1:] == (1500,)*3
+    assert struct.unpack('<3HBB', frames[0x12])[1:3] == (1500,)*2
     assert frames[0x12][6] == 0
     assert frames[0x13][6] == 0
     if c.state == 'FAULT':
@@ -158,6 +179,25 @@ def test_initial_warning_grace_not_armable_then_clean_and_reboot_wrap():
     cycle(c, .02, uptime=0)
     assert c.state == 'STOPPED'  # firmware variants wrapping uptime, not saturation
     assert c.arm(.022)[0]
+
+
+@pytest.mark.parametrize('thruster', range(1, 9))
+@pytest.mark.parametrize('mode,value,expected', [('pwm', 1400, 1400), ('pwm', 1600, 1600),
+                                               ('newtons', 1., 1544)])
+def test_only_selected_wire_slot_moves_across_all_part_boundaries(thruster, mode, value, expected):
+    from hornet_can.bench import BenchConfig, BenchController
+    c = BenchController(BenchConfig(voltage=16, thruster=thruster, input_mode=mode), 0.)
+    ready(c)
+    assert all(r['vector'] == (1500,)*8 for r in c.history)
+    assert c.command(value, .05)
+    frames = cycle(c, .06, 0)
+    vector = [1500]*8
+    vector[thruster-1] = expected
+    assert frames[0x10] == struct.pack('<4H', c.seq, *vector[:3])
+    assert frames[0x11] == struct.pack('<4H', c.seq, *vector[3:6])
+    assert frames[0x12] == struct.pack('<3HBB', c.seq, *vector[6:], 1, 9)
+    assert frames[0x13] == struct.pack('<3HBB', c.seq, 0, 0, 0, 9)
+    assert c.history[-1]['vector'] == tuple(vector)
 
 
 def test_direct_pwm_mode_is_explicit_and_same_mask_and_finite_duration():
