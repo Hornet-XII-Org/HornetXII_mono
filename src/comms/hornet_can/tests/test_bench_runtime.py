@@ -59,6 +59,112 @@ def test_status_selected_pwm_and_truthful_legacy_t3(tmp_path, thruster):
         r.close()
 
 
+@pytest.mark.parametrize('channels', [(1, 2, 3, 4), (6, 7, 8)])
+@pytest.mark.parametrize('end', ['stop', 'fault'])
+def test_group_status_reports_full_truthful_vector(tmp_path, channels, end):
+    from hornet_can.bench_runtime import BenchRuntime
+    from test_bench import ready
+    r = BenchRuntime(BenchConfig(voltage=16, thrusters=channels, input_mode='pwm',
+                     channel=uuid.uuid4().hex, log_directory=str(tmp_path)), clock=lambda: .06)
+    try:
+        ready(r.controller)
+        assert r.controller.command(1600, .05)
+        status = r.status()
+        assert status['selected_thrusters'] == list(channels)
+        assert status['selected_thruster'] is None
+        assert status['pwm_selected_us'] == 1600
+        assert status['per_channel_pwm_us'] == [1600 if n in channels else 1500 for n in range(1, 9)]
+        assert status['pwm_t3_us'] == (1600 if 3 in channels else 1500)
+        if end == 'stop':
+            r.controller.stop(.06)
+        else:
+            r.controller.fault('injected', .06)
+        assert r.status()['per_channel_pwm_us'] == [1500]*8
+    finally:
+        r.close()
+
+
+@pytest.mark.parametrize('group_first', [True, False])
+def test_group_and_single_share_same_transport_lock(tmp_path, group_first):
+    from dataclasses import replace
+    from hornet_can.bench_runtime import BenchRuntime
+    single = BenchConfig(voltage=16, channel=uuid.uuid4().hex, log_directory=str(tmp_path))
+    group = replace(single, thrusters=(1, 2, 3, 4))
+    first, second = (group, single) if group_first else (single, group)
+    owner = BenchRuntime(first)
+    opened = []
+    try:
+        with pytest.raises(BlockingIOError):
+            BenchRuntime(second, bus_factory=lambda **kw: opened.append(kw))
+        assert not opened
+    finally:
+        owner.close()
+
+
+@pytest.mark.parametrize('channels', [[], [1], [1, 1], [True, 2], [1., 2], [1, 9], [1, 2, 3, 4, 5]])
+def test_runtime_revalidates_bad_group_before_bus_open(channels):
+    from hornet_can.bench_runtime import BenchRuntime
+    config = BenchConfig(voltage=16)
+    # Deliberately bypass frozen construction to exercise runtime trust boundary.
+    object.__setattr__(config, 'thrusters', channels)
+    opened = []
+    with pytest.raises(ValueError):
+        BenchRuntime(config, bus_factory=lambda **kw: opened.append(kw))
+    assert not opened
+
+
+@pytest.mark.parametrize('mode,value,pwm', [('pwm', 1600, 1600), ('newtons', 1., 1544)])
+def test_virtual_group_full_handshake_shared_command_and_atomic_parts(tmp_path, mode, value, pwm):
+    from hornet_can.bench_runtime import BenchRuntime
+    now = [0.]
+    channel = uuid.uuid4().hex
+    peer = can.Bus(interface='virtual', channel=channel, receive_own_messages=False)
+    r = BenchRuntime(BenchConfig(voltage=16, thrusters=(1, 2, 3, 4), input_mode=mode,
+                     channel=channel, log_directory=str(tmp_path)), clock=lambda: now[0])
+    applied = []
+    def exchange(t, error):
+        now[0] = t
+        r.step()
+        parts = {}
+        while (msg := peer.recv(0)) is not None:
+            if msg.arbitration_id in (0x10, 0x11, 0x12):
+                parts[msg.arbitration_id] = bytes(msg.data)
+                if len(parts) < 3:
+                    # No complete set is applied until C arrives.
+                    assert msg.arbitration_id != 0x12
+        assert set(parts) == {0x10, 0x11, 0x12}
+        assert len({struct.unpack_from('<H', d)[0] for d in parts.values()}) == 1
+        seq = struct.unpack_from('<H', parts[0x12])[0]
+        vector = (*struct.unpack('<4H', parts[0x10])[1:], *struct.unpack('<4H', parts[0x11])[1:],
+                  *struct.unpack('<3HBB', parts[0x12])[1:3])
+        applied.append(vector)
+        assert parts[0x12][7] == 9
+        peer.send(can.Message(arbitration_id=0x71, is_extended_id=False,
+                  data=struct.pack('<BBHHBB', 2 if error else 1, error, 10, seq, 0, 0)))
+        now[0] += .001
+        r.step()
+        return parts
+    try:
+        exchange(0., 36)
+        assert r.controller.arm(.002)[0]
+        exchange(.02, 4)
+        exchange(.04, 0)
+        assert r.controller.state == 'READY'
+        assert applied == [(1500,)*8]*3
+        assert r.controller.command(value, .05)
+        parts = exchange(.06, 0)
+        assert applied[-1] == (pwm,)*4+(1500,)*4
+        assert parts[0x10][2:] == struct.pack('<3H', pwm, pwm, pwm)
+        assert parts[0x11][2:] == struct.pack('<3H', pwm, 1500, 1500)
+        r.controller.stop(.07)
+        parts = exchange(.08, 36)
+        assert applied[-1] == (1500,)*8
+        assert parts[0x12][6] == 0
+    finally:
+        r.close()
+        peer.shutdown()
+
+
 def test_exclusive_lock_is_acquired_before_open(tmp_path):
     from hornet_can.bench_runtime import BenchRuntime
     cfg = BenchConfig(voltage=16, channel='locked-'+uuid.uuid4().hex, log_directory=str(tmp_path))

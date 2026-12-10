@@ -1,4 +1,4 @@
-# Isolated single-thruster bench — deliberate physical-TX exception
+# Isolated single/group thruster bench — deliberate physical-TX exception
 
 `can_bench` / `python -m hornet_can.bench_ros` is a **separate** sender, not a flag
 that unlocks the original `Safety`, `Bridge`, receiver, or whole-vehicle bridge.
@@ -7,7 +7,7 @@ Default transport is in-process `virtual`. Actual SocketCAN TX requires **both**
 validated before bus open. No script here configures CAN, pinmux, root, network,
 bitrate, automatic bus restart or power. No supplier helper is executed.
 
-**This can spin the selected thruster. Only that thruster may be physically connected. Have a dedicated PDB
+**This can spin every selected thruster. Only the selected thrusters may be physically connected. Have a dedicated PDB
 kill operator and an independent de-energization procedure.** Secure the vehicle,
 clear people/propellers, follow the hardware owner's suitable wet-test/ESC
 procedure, verify termination, supplied voltage, power availability and the
@@ -44,7 +44,7 @@ This is a contract, not detection/proof of running firmware:
 - 0x013: same seq, reserved=0, reserved=0, flags=0, version=9. **Servo trigger
   false; hinge STOP always. No servo command API or movement controls.**
 - All four stream at nominal 50 Hz, monotonically wrapping uint16 sequence.
-  **The seven unselected channels are hardcoded 1500 µs in every state/frame,
+  **All unselected channels (8 minus the selected count) are hardcoded 1500 µs in every state/frame,
   including every stop/fault.** There are
   no other-thruster subscriptions and no user-supplied eight-value vector.
 - 0x000 TSTOP: one byte boolean; 1 stops thrusters, 0 releases, nominal 10 Hz.
@@ -64,7 +64,7 @@ This is a contract, not detection/proof of running firmware:
 `--thruster N` selects exactly one wire channel, an integer **1..8**, once at
 startup. Omit it for the backward-compatible **3**. The frozen configuration has
 no live selector parameter/service and there is no all-thruster enable. To change
-selection, **stop the node AND stop the old publisher**, confirm propulsion is
+selection, **stop the old publisher FIRST, then stop the node**, confirm propulsion is
 safe, then restart with the new selector and repeat the entire neutral/arm/READY
 handshake. Never leave the previous publisher running.
 
@@ -107,6 +107,64 @@ to `/comms/bench/thruster{N}/pwm_us` for the selected N,
 newtons topic then has no bench subscriber; there is no automatic PWM fallback.
 Voltage remains mandatory for operator clarity. The 1600 µs supplier-style
 pulse is bounded by the same duration, feedback, timeout, mask and arm handshake.
+
+## Explicit group mode: first four, one CAN owner
+
+`--thrusters 1 2 3 4` explicitly selects a group of **2..4 distinct integer
+wire channels from 1..8**, mutually exclusive with `--thruster`. A singleton
+group is rejected; use `--thruster N`. Lists are copied to an immutable ascending
+tuple. No all-channel option, live mask parameter/service, per-channel group
+control or automatic grouping exists. Stop the old publisher first, stop the
+node, change the startup mask and restart through the full neutral/arm/READY
+handshake. **Do not run four nodes**: the same per-interface/channel lock covers
+single and group modes.
+
+Group input is exactly one scalar publisher on **only**
+`/comms/bench/group/cmd_thrust` (`std_msgs/msg/Float64`, newtons) OR
+`/comms/bench/group/pwm_us` (`std_msgs/msg/UInt16`, microseconds), according to
+`--input-mode`. The scalar is applied equally to every selected channel in the
+same sequenced A/B/C set; the MCU applies the complete set, not individual parts.
+Individual-channel topics and the inactive group mode topic have no subscriber
+and are ignored, including while READY. Single mode retains its original topics
+and ignores group topics. T5..T8 stay neutral for `--thrusters 1 2 3 4`.
+
+**Before any powered group test, verify independent PDB kill, fixture restraint,
+supply/current capacity, wiring and electrical safety with Elec.** The unchanged
+2 N maximum is **per selected thruster**, as is the 1400–1600 µs envelope; it is
+not an aggregate power/current limit and does not establish fixture electrical
+fitness. Group motion is not proof of forward swimming or any vehicle direction.
+Verify actual motors and directions. Shared input expiry and the default absolute
+2 s first-nonneutral deadline stop the entire group; zero/nonzero updates cannot
+extend it (configured hard maximum 5 s). Any stop/fault commands all eight neutral,
+TSTOP asserted and ARM=0; servo STOP remains unchanged.
+
+After the installation in the operator section below and all physical prerequisites, start **one** node:
+
+```bash
+"$HOME/.venvs/hornet-bench/bin/python" -m hornet_can.bench_ros \
+  --interface socketcan --enable-hardware --channel can0 \
+  --thrusters 1 2 3 4 --voltage 16 --input-mode pwm --max-active-s 2 \
+  --log-directory "$HOME/hornet-can-bench-logs"
+# Separate Jazzy shell: inspect fresh neutral status, then request arm.
+ros2 topic echo /comms/bench/status std_msgs/msg/String --once --full-length
+ros2 service call /comms/bench/arm std_srvs/srv/Trigger '{}'
+# Wait until status is READY. One shared 1600 MICROSECOND command:
+ros2 topic pub --rate 50 /comms/bench/group/pwm_us std_msgs/msg/UInt16 '{data: 1600}'
+```
+
+After at most 2 s the node latches stop/fault. Stop that publisher first. For a
+separate **1 N per thruster** test, stop/restart the node with the same command
+but replace `--input-mode pwm` with `--input-mode newtons`. Repeat the fresh
+neutral/arm/READY handshake, then publish **only**:
+
+```bash
+ros2 topic pub --rate 50 /comms/bench/group/cmd_thrust std_msgs/msg/Float64 '{data: 1.0}'
+```
+
+At the selected 16 V table, this estimates 1544 µs on each T1..T4. Never send
+1600 on the newtons topic, and never use a supplier `t1600` monitor command: it
+drives all eight. Battery monitoring still requires verified `--no-tx` and an
+independent physical kill operator.
 
 ## State machine and feedback
 
@@ -209,17 +267,19 @@ ros2 topic pub --rate 50 /comms/bench/thruster4/pwm_us std_msgs/msg/UInt16 '{dat
 ```
 
 Do **not** put 1600 on the Float64 thrust topic. Wrong/other-thruster topics
-cannot alter the seven hardcoded neutral outputs, but leaving other publishers
+cannot alter the unselected hardcoded neutral outputs, but leaving other publishers
 running violates the isolated-test procedure.
 
 ## Status, logs and hardware-free verification
 
 `/comms/bench/status` is String JSON at 5 Hz: state/reason/latch, requested N,
-`selected_thruster`, generic `pwm_selected_us`, sent seq/ACK, heartbeat age/error,
+`selected_thrusters` (list), `selected_thruster` (N in single mode, null in group),
+`per_channel_pwm_us` (eight actual software outputs), shared `pwm_selected_us`,
+sent seq/ACK, heartbeat age/error,
 remaining pulse time, TX counts,
 maximum batch ms, physical opt-in, channel/mode/voltage and raw-log path/counters.
 There is no unverified ARMED label. Software PWM is not measured ESC feedback.
-The legacy `pwm_t3_us` field remains truthful: selected PWM only when N=3,
+The legacy `pwm_t3_us` field remains truthful: shared PWM only when T3 is selected,
 otherwise always 1500 µs; it never relabels another channel's pulse as T3.
 The reused bounded asynchronous SessionLog retains **all delivered RX and all
 attempted TX**, direction, bytes/flags, decoded status/error, times/provenance.
@@ -245,7 +305,9 @@ The smoke uses real ROS publisher/subscriber, services, steady timers, node and
 transport guard, and a same-process virtual CAN peer sending synthetic 0x071
 at 10 Hz. It asserts pre-arm input rejection, neutral handshake, selected-only mapping,
 all four command streams, heartbeat/TSTOP, and finite-duration stop. The
-smoke accepts `--thruster 1..8` (default 3) and `--input-mode pwm`; optional ROS
+smoke accepts `--thruster 1..8` (default 3), mutually exclusive `--thrusters 1 2 3 4`,
+and `--input-mode pwm`. Group smoke checks one shared publisher, only selected
+slots nonneutral, all selected slots receiving the command and finite stop. Optional ROS
 pytest exercises 1,3,4,8 in both modes while publishing invalid commands on the
 inactive mode topic and a different channel's same-mode topic. Subscription-only
 checks cover all eight channels in both modes; status and legacy T3 fields are checked.

@@ -1,4 +1,4 @@
-"""Opt-in single-thruster ROS adapter. ROS imports are lazy; bridge unchanged."""
+"""Opt-in single/group thruster ROS adapter. ROS imports are lazy; bridge unchanged."""
 import argparse
 import json
 import time
@@ -6,9 +6,12 @@ from .bench import BenchConfig
 
 
 def parse_config(argv=None):
-    parser = argparse.ArgumentParser(description='ISOLATED SINGLE-THRUSTER BENCH; independent PDB kill required')
-    parser.add_argument('--thruster', type=int, choices=range(1, 9), default=3,
-                        help='startup-only wire channel 1..8 (default 3); stop node and old publisher before changing')
+    parser = argparse.ArgumentParser(description='ISOLATED THRUSTER BENCH; independent PDB kill required')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--thruster', type=int, choices=range(1, 9), default=3,
+                           help='startup-only single wire channel 1..8 (default 3)')
+    selection.add_argument('--thrusters', type=int, nargs='+',
+                           help='startup-only group of 2..4 distinct wire channels 1..8; shared scalar command')
     parser.add_argument('--interface', choices=('virtual', 'socketcan'), default='virtual')
     parser.add_argument('--channel', default='hornet-t3-bench')
     parser.add_argument('--enable-hardware', action='store_true', help='explicit physical TX confirmation; NEVER default')
@@ -47,9 +50,14 @@ def create_node(config, *, runtime=None):
                 # VOLATILE + depth one prevents retained/backlogged pre-arm input replay.
                 qos = QoSProfile(depth=1, durability=DurabilityPolicy.VOLATILE,
                                  reliability=ReliabilityPolicy.RELIABLE)
-                topic, kind = ((f'/hornet/thruster{config.thruster}/cmd_thrust', Float64)
-                               if config.input_mode == 'newtons' else
-                               (f'/comms/bench/thruster{config.thruster}/pwm_us', UInt16))
+                if config.thrusters is not None:
+                    topic, kind = (('/comms/bench/group/cmd_thrust', Float64)
+                                   if config.input_mode == 'newtons' else
+                                   ('/comms/bench/group/pwm_us', UInt16))
+                else:
+                    topic, kind = ((f'/hornet/thruster{config.thruster}/cmd_thrust', Float64)
+                                   if config.input_mode == 'newtons' else
+                                   (f'/comms/bench/thruster{config.thruster}/pwm_us', UInt16))
                 self.command_sub = self.create_subscription(kind, topic, self._command, qos)
                 self.arm_srv = self.create_service(Trigger, '/comms/bench/arm', self._arm)
                 self.stop_srv = self.create_service(Trigger, '/comms/bench/stop', self._stop)

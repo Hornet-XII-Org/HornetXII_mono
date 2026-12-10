@@ -1,4 +1,4 @@
-"""Explicit single-thruster bench path, independent of the receive-first bridge.
+"""Explicit single/group thruster bench path, independent of the receive-first bridge.
 
 Contract: supplied v0.9 notes, not proof of the connected firmware. No bus I/O
 occurs in this module. All deadlines use the caller's monotonic clock.
@@ -22,8 +22,22 @@ class BenchConfig:
     max_active_s: float = 2.
     log_directory: str = '~/.ros/hornet_can/bench'
     thruster: int = 3
+    thrusters: tuple[int, ...] | list[int] | None = None
+
+    @property
+    def selected_channels(self):
+        return self.thrusters if self.thrusters is not None else (self.thruster,)
 
     def __post_init__(self):
+        if self.thrusters is not None:
+            channels = self.thrusters
+            if (not isinstance(channels, (list, tuple)) or not 2 <= len(channels) <= 4
+                    or any(type(n) is not int or not 1 <= n <= 8 for n in channels)
+                    or len(set(channels)) != len(channels)):
+                raise ValueError('thrusters must be a list/tuple of 2..4 distinct integers 1..8')
+            if self.thruster != 3:
+                raise ValueError('thruster and thrusters are mutually exclusive')
+            object.__setattr__(self, 'thrusters', tuple(sorted(channels)))
         if type(self.thruster) is not int or not 1 <= self.thruster <= 8:
             raise ValueError('thruster must be an integer 1..8')
         if self.interface not in ('virtual', 'socketcan'):
@@ -211,7 +225,8 @@ class BenchController:
         stop = self.state not in ('RELEASING', 'READY', 'RUNNING')
         pwm = self.pwm if self.state == 'RUNNING' else 1500
         pulses = [1500]*8
-        pulses[self.config.thruster-1] = pwm
+        for channel in self.config.selected_channels:
+            pulses[channel-1] = pwm
         frames = []
         if now + 1e-9 >= self.next_slow:
             frames.extend([(0, bytes([int(stop)])), (0x70, struct.pack('<BBH',
