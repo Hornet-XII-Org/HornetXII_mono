@@ -1,4 +1,4 @@
-"""Single-owner, bounded synchronous CAN I/O for the explicit T3 bench only.
+"""Single-owner, bounded synchronous CAN I/O for the single-thruster bench only.
 
 No BCM/periodic send worker: continued TX depends on this control loop's health.
 The lock excludes this tool, not third-party transmitters. Independent PDB kill
@@ -140,7 +140,9 @@ class BenchRuntime:
         c, now = self.controller, self.clock()
         remaining = None if c.active_since is None else max(0., c.config.max_active_s-(now-c.active_since))
         return dict(state=c.state, reason=c.reason, latched=c.latched,
-                    requested_n=c.requested_n, pwm_t3_us=c.pwm, seq=c.seq, ack=c.ack,
+                    requested_n=c.requested_n, selected_thruster=c.config.thruster,
+                    pwm_selected_us=c.pwm,
+                    pwm_t3_us=c.pwm if c.config.thruster == 3 else 1500, seq=c.seq, ack=c.ack,
                     heartbeat_age_s=None if c.hb_time is None else max(0., now-c.hb_time),
                     thr_error=c.error, remaining_s=remaining, tx_counts=dict(self.counters),
                     max_batch_ms=self.max_batch_ms, hardware_enabled=self.config.enable_hardware,

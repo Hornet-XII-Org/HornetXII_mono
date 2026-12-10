@@ -12,7 +12,7 @@ import time
 import uuid
 
 
-def run(log_directory, *, input_mode='newtons'):
+def run(log_directory, *, input_mode='newtons', thruster=3):
     import can
     import rclpy
     from rclpy.executors import SingleThreadedExecutor
@@ -73,26 +73,30 @@ def run(log_directory, *, input_mode='newtons'):
     node = driver = None
     executor = SingleThreadedExecutor()
     try:
-        node = create_node(BenchConfig(voltage=16, channel=channel, input_mode=input_mode, max_active_s=.45,
+        node = create_node(BenchConfig(voltage=16, channel=channel, thruster=thruster,
+                                       input_mode=input_mode, max_active_s=.45,
                                        log_directory=log_directory))
         driver = Node('bench_smoke_driver')
         executor.add_node(node)
         executor.add_node(driver)
-        kind, topic, value, expected_pwm = ((Float64, '/hornet/thruster3/cmd_thrust', 1., 1544)
+        kind, topic, value, expected_pwm = ((Float64, f'/hornet/thruster{thruster}/cmd_thrust', 1., 1544)
                                           if input_mode == 'newtons' else
-                                          (UInt16, '/comms/bench/thruster3/pwm_us', 1600, 1600))
+                                          (UInt16, f'/comms/bench/thruster{thruster}/pwm_us', 1600, 1600))
         pub = driver.create_publisher(kind, topic, 1)
-        other_kind, other_topic, other_value = ((UInt16, '/comms/bench/thruster3/pwm_us', 1800)
+        other_kind, other_topic, other_value = ((UInt16, f'/comms/bench/thruster{thruster}/pwm_us', 1800)
                                                if input_mode == 'newtons' else
-                                               (Float64, '/hornet/thruster3/cmd_thrust', 1600.))
+                                               (Float64, f'/hornet/thruster{thruster}/cmd_thrust', 1600.))
         inactive_pub = driver.create_publisher(other_kind, other_topic, 1)
-        wrong = driver.create_publisher(Float64, '/hornet/thruster1/cmd_thrust', 1)
+        wrong_thruster = 1 if thruster != 1 else 2
+        wrong_topic = (f'/hornet/thruster{wrong_thruster}/cmd_thrust' if input_mode == 'newtons'
+                       else f'/comms/bench/thruster{wrong_thruster}/pwm_us')
+        wrong = driver.create_publisher(kind, wrong_topic, 1)
         statuses = []
         status_sub = driver.create_subscription(String, '/comms/bench/status',
                                                  lambda m: statuses.append(json.loads(m.data)), 10)
         publish = [False]
         timer = driver.create_timer(.02, lambda: (pub.publish(kind(data=value)) if publish[0] else None,
-                                                  wrong.publish(Float64(data=1600.)),
+                                                  wrong.publish(kind(data=1600. if input_mode == 'newtons' else 1800)),
                                                   inactive_pub.publish(other_kind(data=other_value))))
         client = driver.create_client(Trigger, '/comms/bench/arm')
 
@@ -109,6 +113,7 @@ def run(log_directory, *, input_mode='newtons'):
 
         until(lambda: pub.get_subscription_count() == 1 and client.service_is_ready()
               and node.runtime.controller.ack_record is not None)
+        assert wrong.get_subscription_count() == inactive_pub.get_subscription_count() == 0
         publish[0] = True
         pump(.18)
         publish[0] = False
@@ -120,7 +125,11 @@ def run(log_directory, *, input_mode='newtons'):
         assert node.runtime.controller.state == 'READY', node.runtime.status()
         pump(.12)
         assert node.runtime.controller.state == 'READY', 'pre-arm input was replayed'
-        assert all(struct.unpack('<4H', d)[3] == 1500 for _, aid, d in records if aid == 0x10)
+        for _, aid, d in records:
+            if aid in (0x10, 0x11):
+                assert struct.unpack('<4H', d)[1:] == (1500,)*3
+            elif aid == 0x12:
+                assert struct.unpack('<3HBB', d)[1:3] == (1500,)*2
         publish[0] = True
         until(lambda: node.runtime.controller.state == 'RUNNING')
         until(lambda: node.runtime.controller.state == 'FAULT')
@@ -136,19 +145,27 @@ def run(log_directory, *, input_mode='newtons'):
         time.sleep(.02)
         assert not errors, errors
         counts = Counter(aid for _, aid, _ in records)
-        nonneutral = [d for _, aid, d in records if aid == 0x10 and struct.unpack('<4H', d)[3] != 1500]
+        selected_id = 0x10 + (thruster-1)//3
+        selected_offset = 2 + 2*((thruster-1) % 3)
+        nonneutral = [d for _, aid, d in records if aid == selected_id
+                      and struct.unpack_from('<H', d, selected_offset)[0] != 1500]
         assert nonneutral
         for _, aid, d in records:
-            if aid == 0x10:
-                assert struct.unpack('<4H', d)[1:3] == (1500, 1500)
-                assert struct.unpack('<4H', d)[3] in (1500, expected_pwm)
-            elif aid == 0x11:
-                assert struct.unpack('<4H', d)[1:] == (1500,)*3
-            elif aid == 0x12:
-                assert struct.unpack('<3HBB', d)[1:3] == (1500,)*2
-                assert d[7] == 9
+            if aid in (0x10, 0x11, 0x12):
+                pulses = (struct.unpack('<4H', d)[1:] if aid != 0x12
+                          else struct.unpack('<3HBB', d)[1:3])
+                for index, pulse in enumerate(pulses, start=1+3*(aid-0x10)):
+                    assert pulse in ((1500, expected_pwm) if index == thruster else (1500,))
+                if aid == 0x12:
+                    assert d[7] == 9
             elif aid == 0x13:
                 assert d[2:] == bytes((0, 0, 0, 0, 0, 9))
+        assert all(s['selected_thruster'] == thruster for s in statuses)
+        running = [s for s in statuses if s['state'] == 'RUNNING']
+        assert running
+        assert all(s['pwm_selected_us'] == expected_pwm and
+                   s['pwm_t3_us'] == (expected_pwm if thruster == 3 else 1500) for s in running)
+        assert statuses[-1]['pwm_selected_us'] == statuses[-1]['pwm_t3_us'] == 1500
         assert all(counts[i] == counts[0x10] for i in (0x11, 0x12, 0x13))
         assert counts[0] == counts[0x70] and counts[0] > 5
         # Mid-session observations exclude startup/shutdown transition bursts.
@@ -157,7 +174,10 @@ def run(log_directory, *, input_mode='newtons'):
             times = [t for t, i, _ in records if i == aid]
             rates[f'{aid:03x}'] = (len(times)-1)/(times[-1]-times[0])
         assert 40 < rates['010'] < 65, rates
-        return dict(state=state, input_mode=input_mode, nonneutral_t3_frames=len(nonneutral), other_thrusters_neutral=True,
+        return dict(state=state, input_mode=input_mode, selected_thruster=thruster,
+                    nonneutral_selected_frames=len(nonneutral), only_selected_non_neutral=True,
+                    nonneutral_t3_frames=len(nonneutral) if thruster == 3 else 0,
+                    other_thrusters_neutral=True,
                     tx_counts={f'{aid:03x}': n for aid, n in counts.items()},
                     observed_hz=rates, heartbeat_count=len(heartbeat_records), raw_log_path=raw_path,
                     validation='real ROS; in-process virtual CAN; synthetic v0.9 MCU; NO hardware')
@@ -178,8 +198,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--log-directory', required=True)
     parser.add_argument('--input-mode', choices=('newtons', 'pwm'), default='newtons')
+    parser.add_argument('--thruster', type=int, choices=range(1, 9), default=3)
     args = parser.parse_args(argv)
-    print(json.dumps(run(args.log_directory, input_mode=args.input_mode), allow_nan=False))
+    print(json.dumps(run(args.log_directory, input_mode=args.input_mode, thruster=args.thruster), allow_nan=False))
     return 0
 
 

@@ -37,6 +37,28 @@ def test_virtual_runtime_streams_feedback_conflict_and_shutdown(tmp_path):
     assert all(s['data'] == '01' for s in records if s['direction'] == 'tx' and s['id'] == 0)
 
 
+@pytest.mark.parametrize('thruster', range(1, 9))
+def test_status_selected_pwm_and_truthful_legacy_t3(tmp_path, thruster):
+    from hornet_can.bench_runtime import BenchRuntime
+    from test_bench import ready
+    now = [0.]
+    r = BenchRuntime(BenchConfig(voltage=16, thruster=thruster, input_mode='pwm',
+                     channel=uuid.uuid4().hex, log_directory=str(tmp_path)), clock=lambda: now[0])
+    try:
+        # Exercise the real handshake against deterministic synthetic feedback.
+        ready(r.controller)
+        assert r.controller.command(1600, .05)
+        now[0] = .06
+        status = r.status()
+        assert status['selected_thruster'] == thruster
+        assert status['pwm_selected_us'] == 1600
+        assert status['pwm_t3_us'] == (1600 if thruster == 3 else 1500)
+        r.controller.stop(.06)
+        assert r.status()['pwm_selected_us'] == r.status()['pwm_t3_us'] == 1500
+    finally:
+        r.close()
+
+
 def test_exclusive_lock_is_acquired_before_open(tmp_path):
     from hornet_can.bench_runtime import BenchRuntime
     cfg = BenchConfig(voltage=16, channel='locked-'+uuid.uuid4().hex, log_directory=str(tmp_path))

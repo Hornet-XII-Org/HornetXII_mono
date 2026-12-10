@@ -1,4 +1,4 @@
-# Isolated thruster 3 bench — deliberate physical-TX exception
+# Isolated single-thruster bench — deliberate physical-TX exception
 
 `can_bench` / `python -m hornet_can.bench_ros` is a **separate** sender, not a flag
 that unlocks the original `Safety`, `Bridge`, receiver, or whole-vehicle bridge.
@@ -7,7 +7,7 @@ Default transport is in-process `virtual`. Actual SocketCAN TX requires **both**
 validated before bus open. No script here configures CAN, pinmux, root, network,
 bitrate, automatic bus restart or power. No supplier helper is executed.
 
-**This can spin T3. Only T3 may be physically connected. Have a dedicated PDB
+**This can spin the selected thruster. Only that thruster may be physically connected. Have a dedicated PDB
 kill operator and an independent de-energization procedure.** Secure the vehicle,
 clear people/propellers, follow the hardware owner's suitable wet-test/ESC
 procedure, verify termination, supplied voltage, power availability and the
@@ -22,7 +22,9 @@ MCU watchdogs and PDB kill must be verified separately by the hardware owner.
 
 Stop the supplier electrical monitor/default senders, `aco_cmd`, any old bench
 sender, and **controller/teleop publishers** before running this isolated test.
-The supplier monitor sends heartbeat/TSTOP by default. A truly **RX-only**
+The supplier monitor sends heartbeat/TSTOP by default. For battery monitoring,
+its `--no-tx` option is mandatory; verify it is truly RX-only. This package never
+launches that monitor. A truly **RX-only**
 dashboard may remain. The bench acquires a nonblocking exclusive per-interface,
 per-channel `flock` under `~/.cache/hornet_can/locks` **before opening CAN**. This
 only excludes instances of this tool using the same user/lock location, not
@@ -42,7 +44,8 @@ This is a contract, not detection/proof of running firmware:
 - 0x013: same seq, reserved=0, reserved=0, flags=0, version=9. **Servo trigger
   false; hinge STOP always. No servo command API or movement controls.**
 - All four stream at nominal 50 Hz, monotonically wrapping uint16 sequence.
-  **T1,T2,T4,T5,T6,T7,T8 are hardcoded 1500 µs in every state/frame.** There are
+  **The seven unselected channels are hardcoded 1500 µs in every state/frame,
+  including every stop/fault.** There are
   no other-thruster subscriptions and no user-supplied eight-value vector.
 - 0x000 TSTOP: one byte boolean; 1 stops thrusters, 0 releases, nominal 10 Hz.
   0x070 heartbeat: `<BBH`, state 1 OK / 3 FAULT, error 0 / 1 respectively,
@@ -58,8 +61,32 @@ This is a contract, not detection/proof of running firmware:
 
 ## Limits and units
 
-Default input is **newtons**, `std_msgs/msg/Float64` on the existing
-`/hornet/thruster3/cmd_thrust`. Select an explicit static supply table with
+`--thruster N` selects exactly one wire channel, an integer **1..8**, once at
+startup. Omit it for the backward-compatible **3**. The frozen configuration has
+no live selector parameter/service and there is no all-thruster enable. To change
+selection, **stop the node AND stop the old publisher**, confirm propulsion is
+safe, then restart with the new selector and repeat the entire neutral/arm/READY
+handshake. Never leave the previous publisher running.
+
+These numbers are **v0.9 wire labels, not proven physical motor/connector numbers
+or vehicle directions/signs**. Verify the selected wiring and direction with the
+hardware owner; software selection does not establish either. Byte offsets below
+are zero-based within each eight-byte payload (bytes 0–1 are the sequence):
+
+| Selector | Wire label | CAN part / ID | PWM byte offsets |
+| --- | --- | --- | --- |
+| 1 | T1 | A / 0x010 | 2–3 |
+| 2 | T2 | A / 0x010 | 4–5 |
+| 3 (default) | T3 | A / 0x010 | 6–7 |
+| 4 | T4 | B / 0x011 | 2–3 |
+| 5 | T5 | B / 0x011 | 4–5 |
+| 6 | T6 | B / 0x011 | 6–7 |
+| 7 | T7 | C / 0x012 | 2–3 |
+| 8 | T8 | C / 0x012 | 4–5 |
+
+Default input is **newtons**, `std_msgs/msg/Float64`, subscribed **only** on
+`/hornet/thruster{N}/cmd_thrust` for the selected N (default
+`/hornet/thruster3/cmd_thrust`). Select an explicit static supply table with
 `--voltage 16` (supported tables: 10,12,14,16,18,20 V); supply is **never inferred**
 from Power or other telemetry. `--max-n` defaults to 2 N and can only be lowered
 (positive, hard maximum 2 N). All requested forces must also fit the lookup's
@@ -75,7 +102,8 @@ a single absolute deadline; zero messages/new updates cannot extend or restart
 it. Expiry latches FAULT and neutral/stop even if the publisher continues.
 
 An optional **explicit, mutually exclusive** `--input-mode pwm` subscribes only
-to `/comms/bench/thruster3/pwm_us`, `std_msgs/msg/UInt16`, in microseconds. The
+to `/comms/bench/thruster{N}/pwm_us` for the selected N,
+`std_msgs/msg/UInt16`, in microseconds. The
 newtons topic then has no bench subscriber; there is no automatic PWM fallback.
 Voltage remains mandatory for operator clarity. The 1600 µs supplier-style
 pulse is bounded by the same duration, feedback, timeout, mask and arm handshake.
@@ -148,10 +176,11 @@ source /opt/ros/jazzy/setup.bash
 "$HOME/.venvs/hornet-bench/bin/python" -m hornet_can.bench_ros --help
 
 # Start ONLY after independent PDB kill/operator and safe environment are ready.
-# Default mode: signed NEWTONS, 2 N cap, 2 s finite pulse, seven other outputs neutral.
+# Example: wire channel 4 ONLY, signed NEWTONS, 2 N cap, 2 s finite pulse.
+# --thruster 4 does not enable any other publisher/channel; seven outputs stay neutral.
 "$HOME/.venvs/hornet-bench/bin/python" -m hornet_can.bench_ros \
   --interface socketcan --enable-hardware --channel can0 \
-  --voltage 16 --max-n 2 --max-active-s 2 \
+  --thruster 4 --voltage 16 --max-n 2 --max-active-s 2 \
   --log-directory "$HOME/hornet-can-bench-logs"
 ```
 
@@ -164,18 +193,19 @@ ros2 topic echo /comms/bench/status std_msgs/msg/String
 # Separate shell: request accepted is ASYNCHRONOUS; WATCH status reach READY.
 ros2 service call /comms/bench/arm std_srvs/srv/Trigger '{}'
 # ONLY AFTER READY, start ONE publisher; 1.0 means NEWTONS:
-ros2 topic pub --rate 50 /hornet/thruster3/cmd_thrust std_msgs/msg/Float64 '{data: 1.0}'
+ros2 topic pub --rate 50 /hornet/thruster4/cmd_thrust std_msgs/msg/Float64 '{data: 1.0}'
 # Stops after at most 2 s from first nonneutral, or sooner on any failure.
 # Ctrl-C the publisher; the bench will not automatically rearm.
 ros2 service call /comms/bench/stop std_srvs/srv/Trigger '{}'
 ```
 
-For a separate direct-PWM test, stop/restart the node with the same physical
-opt-in and **add `--input-mode pwm --max-active-s 2`**. After arm and verified
+For a separate direct-PWM test, stop the node **and old publisher**, then restart
+the node with the same physical opt-in and **keep `--thruster 4`, add
+`--input-mode pwm --max-active-s 2`**. After arm and verified
 READY, use **only**:
 
 ```bash
-ros2 topic pub --rate 50 /comms/bench/thruster3/pwm_us std_msgs/msg/UInt16 '{data: 1600}'
+ros2 topic pub --rate 50 /comms/bench/thruster4/pwm_us std_msgs/msg/UInt16 '{data: 1600}'
 ```
 
 Do **not** put 1600 on the Float64 thrust topic. Wrong/other-thruster topics
@@ -185,9 +215,12 @@ running violates the isolated-test procedure.
 ## Status, logs and hardware-free verification
 
 `/comms/bench/status` is String JSON at 5 Hz: state/reason/latch, requested N,
-T3 PWM, sent seq/ACK, heartbeat age/error, remaining pulse time, TX counts,
+`selected_thruster`, generic `pwm_selected_us`, sent seq/ACK, heartbeat age/error,
+remaining pulse time, TX counts,
 maximum batch ms, physical opt-in, channel/mode/voltage and raw-log path/counters.
 There is no unverified ARMED label. Software PWM is not measured ESC feedback.
+The legacy `pwm_t3_us` field remains truthful: selected PWM only when N=3,
+otherwise always 1500 µs; it never relabels another channel's pulse as T3.
 The reused bounded asynchronous SessionLog retains **all delivered RX and all
 attempted TX**, direction, bytes/flags, decoded status/error, times/provenance.
 `send_error` distinguishes a failed TX attempt from an accepted local send;
@@ -205,15 +238,17 @@ cd "$HOME/HornetXII_comms/src/comms/hornet_can"
 "$HOME/.venvs/hornet-bench/bin/python" -m hornet_can.heartbeat_smoke
 # Requires sourced Jazzy and real rclpy, but still CAN virtual ONLY:
 "$HOME/.venvs/hornet-bench/bin/python" -m hornet_can.bench_ros_smoke \
-  --log-directory "$HOME/hornet-can-bench-simulation-logs"
+  --thruster 4 --log-directory "$HOME/hornet-can-bench-simulation-logs"
 ```
 
 The smoke uses real ROS publisher/subscriber, services, steady timers, node and
 transport guard, and a same-process virtual CAN peer sending synthetic 0x071
-at 10 Hz. It asserts pre-arm input rejection, neutral handshake, T3-only mapping,
+at 10 Hz. It asserts pre-arm input rejection, neutral handshake, selected-only mapping,
 all four command streams, heartbeat/TSTOP, and finite-duration stop. The
-smoke also accepts `--input-mode pwm`; the optional ROS pytest exercises both
-modes while publishing invalid commands on the inactive topic and T1 topic.
+smoke accepts `--thruster 1..8` (default 3) and `--input-mode pwm`; optional ROS
+pytest exercises 1,3,4,8 in both modes while publishing invalid commands on the
+inactive mode topic and a different channel's same-mode topic. Subscription-only
+checks cover all eight channels in both modes; status and legacy T3 fields are checked.
 These inactive/wrong-topic messages must have no effect. The MCU
 simulator **assumes Power available and correct v0.9**; it is never run on a
 physical bus. Unit tests separately exercise deterministic deadlines, malformed
