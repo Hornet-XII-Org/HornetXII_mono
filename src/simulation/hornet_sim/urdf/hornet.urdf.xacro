@@ -330,14 +330,13 @@
     <plugin filename="sea_pressure_sensor"
             name="dave_gz_sensor_plugins::SubseaPressureSensorPlugin">
       <link_name>depth_sensor_link</link_name>
-      <!-- publishes to /model/<namespace>/<topic> -->
+      <!-- publishes to /model/<namespace>/<topic>. Noise-free: scripts/depth_noise.py adds
+           noise and republishes on /model/hornet/depth. Settings in hornet_params.yaml (depth:). -->
       <namespace>hornet</namespace>
-      <topic>depth</topic>
-      <!-- publishing rate in Hz -->
-      <update_rate>60</update_rate>
-      <!-- kPa. Blue Robotics Bar30 (MS5837-30BA): resolution 0.2 mbar = 0.02 kPa (2 mm).
-           The plugin does NOT add noise (DAVE TODO); this only sets the reported variance. -->
-      <noise_sigma>0.02</noise_sigma>
+      <topic>depth_raw</topic>
+      <update_rate>${p['depth']['rate_hz']}</update_rate>
+      <!-- kPa. The plugin does NOT add noise (DAVE TODO); this only sets the reported variance. -->
+      <noise_sigma>${p['depth']['noise_std_kpa']}</noise_sigma>
       <estimate_depth_on>false</estimate_depth_on>
       <standard_pressure>101.325</standard_pressure>
       <kPa_per_meter>9.80638</kPa_per_meter>

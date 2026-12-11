@@ -54,18 +54,20 @@ thrusters:
 # DS-000347 v1.6, board-level, 25 C. rate_hz = 200 Hz ODR (elect).
 imu:
   rate_hz: 200.0
-  # Gaussian noise, same on x/y/z. Off by default (set true to test localization).
-  #   *_noise_std = datasheet noise density x sqrt(rate_hz)  -> recompute if rate_hz changes
-  #     The true rule is density x sqrt(filter bandwidth); the bandwidth is pending elect,
-  #     so sqrt(rate) is a pessimistic placeholder (it overestimates the noise).
-  #   *_bias_std  = datasheet initial offset tolerance (a new random offset each launch)
-  noise_enabled: false
-  gyro_noise_std: 6.91e-4     # rad/s   0.0028 deg/s/sqrt(Hz) x sqrt(200)
+  # Gaussian noise, same on x/y/z. On, so the sim behaves like the real sensor.
+  #   *_noise_std = datasheet noise density x sqrt(NBW), NBW = filter noise bandwidth.
+  #     Elect: 1st-order UI filter (UI_FILT_ORD=0), GYRO/ACCEL_UI_FILT_BW=6, ODR=7 (200 Hz)
+  #     -> NBW 25.7 Hz (datasheet "NBW Bandwidth" table). Recompute if any of these change.
+  #   *_bias_std  = 0: elect calibrates the IMU (gyro/accel offsets removed) before publishing,
+  #     so PL never sees the chip's raw offset. Uncalibrated chip, for reference:
+  #     gyro +-0.5 deg/s (8.73e-3 rad/s), accel +-20 mg (0.196 m/s^2).
+  noise_enabled: true
+  gyro_noise_std: 2.48e-4     # rad/s   0.0028 deg/s/sqrt(Hz) x sqrt(25.7)
   gyro_bias_mean: 0.0         # rad/s
-  gyro_bias_std: 8.73e-3      # rad/s   initial ZRO tolerance +-0.5 deg/s
-  accel_noise_std: 9.71e-3    # m/s^2   70 ug/sqrt(Hz) (z axis; x/y 65) x sqrt(200)
+  gyro_bias_std: 0.0          # rad/s   calibrated by elect
+  accel_noise_std: 3.48e-3    # m/s^2   70 ug/sqrt(Hz) (z axis; x/y 65) x sqrt(25.7)
   accel_bias_mean: 0.0        # m/s^2
-  accel_bias_std: 0.196       # m/s^2   zero-g initial tolerance +-20 mg
+  accel_bias_std: 0.0         # m/s^2   calibrated by elect
 
 # Magnetometer (simulated, on our mag_link; see the xacro for its placeholder position).
 # Real part: MEMSIC MMC5983MA on the MMC5983-B board. The MMC5983-B user guide has no
@@ -77,5 +79,19 @@ imu:
 #   - No magnetic disturbance from motors, battery or frame; the real sensor will have it.
 mag:
   rate_hz: 50.0               # 50 Hz ODR (elect)
-  noise_enabled: false        # noise only applies when true
-  noise_std: 1.0e-3           # gauss (Gazebo's unit; = 1e-7 T), placeholder (fill from the MMC5983MA datasheet)
+  noise_enabled: true         # noise only applies when true
+  # MMC5983MA datasheet (Rev A): total RMS noise 0.4 mG at BW=00, the bandwidth whose max
+  # ODR is 50 Hz (BW=01 100 Hz: 0.6 mG, BW=10 225 Hz: 0.8 mG, BW=11 580 Hz: 1.2 mG).
+  noise_std: 4.0e-4           # gauss (Gazebo's unit) = 0.4 mG = 4e-8 T
+
+# Depth sensor (Blue Robotics Bar30 = TE MS5837-30BA), on mech's pressure_sensor frame.
+# DAVE's pressure plugin adds no noise, so scripts/depth_noise.py adds it and republishes
+# /model/hornet/depth_raw (plugin, noise-free) as /model/hornet/depth (Pa).
+# Datasheet RMS noise vs oversampling (OSR); rate = 1 pressure + 1 temperature conversion:
+#   OSR 8192: 0.20 mbar (~27 Hz)   OSR 4096: 0.28 mbar (~55 Hz)   OSR 2048: 0.38 mbar (~110 Hz)
+#   OSR 1024: 0.54 mbar            OSR  256: 1.57 mbar
+# Rate 50 Hz (elect). OSR assumed 4096 (quietest that fits 50 Hz) -> 0.28 mbar; confirm with elect.
+depth:
+  rate_hz: 50.0
+  noise_enabled: true
+  noise_std_kpa: 0.028        # kPa (0.28 mbar, ~2.9 mm of fresh water)

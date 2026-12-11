@@ -63,7 +63,8 @@ def robot_nodes(x='0', y='0', z='-1.0', yaw='0'):
     Used by hornet_pool.launch.py and by sauvc_world's sauvc.launch.py (robot:=hornet).
     Topics: thrust in N on /hornet/thruster1..8/cmd_thrust, ground truth on
     /model/hornet/odometry, IMU on /sensors/imu (frame imu_link), magnetometer on
-    /sensors/magnetic_field (tesla, frame mag_link).
+    /sensors/magnetic_field (tesla, frame mag_link), depth pressure on
+    /model/hornet/depth (Pa).
     """
     from launch_ros.actions import Node
 
@@ -111,5 +112,9 @@ def robot_nodes(x='0', y='0', z='-1.0', yaw='0'):
         # Gazebo's magnetometer is in gauss; this republishes it in tesla on
         # /sensors/magnetic_field, where PL's imu_localization_node subscribes.
         Node(package='hornet_sim', executable='mag_gauss_to_tesla.py',
+             parameters=[{'use_sim_time': True}], output='screen'),
+        # DAVE's pressure plugin adds no noise; this adds Bar30-like noise and publishes
+        # /model/hornet/depth (Pa).
+        Node(package='hornet_sim', executable='depth_noise.py',
              parameters=[{'use_sim_time': True}], output='screen'),
     ]
