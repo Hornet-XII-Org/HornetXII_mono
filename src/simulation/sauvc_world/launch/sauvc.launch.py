@@ -133,6 +133,7 @@ def launch_setup(context):
             launch_arguments={
                 'mode': mode,
                 'odom_topic': f'/model/{robot}/odometry',
+                'stereo': LaunchConfiguration('stereo'),
             }.items(),
         )]
 
@@ -160,5 +161,9 @@ def generate_launch_description():
             'fake_detection', default_value='false',
             description="'true' also starts sim_object_detection's fake detector, "
                         "which publishes prop positions on /objects/<type>/position"),
+        DeclareLaunchArgument(
+            'stereo', default_value='false',
+            description="With fake_detection:=true, 'true' fakes front stereo pixels and "
+                        "starts pnl's depth_estimation node to triangulate them"),
         OpaqueFunction(function=launch_setup),
     ])

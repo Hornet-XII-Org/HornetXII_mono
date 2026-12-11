@@ -70,6 +70,51 @@ Settings are in [`config/fake_detector.yaml`](config/fake_detector.yaml).
 
 The camera FOVs and ranges are placeholders until the cameras are chosen and the pool visibility has been measured.
 
+## Stereo mode: realistic front-camera depth
+
+`stereo:=true` tests PL's real stereo depth code (`pnl/depth_estimation`, `hornet_depth`)
+in the sim, without needing a trained detector:
+
+```
+prop + robot ground truth ──▶ fake_detector: project into the left & right front cameras,
+                              add pixel noise ──/front/detections/<type> (StereoObservation)──▶
+                              depth_estimation_node: triangulate ──▶ /objects/<type>/position
+```
+
+```bash
+ros2 launch sauvc_world sauvc.launch.py robot:=hornet mode:=qualification fake_detection:=true stereo:=true
+# or next to a running sim:
+ros2 launch sim_object_detection fake_detection.launch.py mode:=qualification stereo:=true
+ros2 topic echo /objects/gate/position          # now from hornet_depth, source: object_detection
+ros2 topic echo /perception/selection/gate      # why a position was or wasn't published
+```
+
+- **Implies realistic mode.** The stereo pair replaces the `front` camera; the bottom camera works as before.
+- **Error grows with range, like real stereo.** With 1 px centre noise, measured over 500 samples each:
+
+  | Range | Position error (RMS) | σ reported by the depth node |
+  |---|---|---|
+  | 1.2 m | 0.02 m | 0.02 m |
+  | 2.3 m | 0.10 m | 0.10 m |
+  | 3.5 m | 0.24 m | 0.24 m |
+  | 5.8 m | 0.73 m | 0.71 m |
+  | 9.2 m | 1.79 m | 1.96 m |
+
+  The depth node withholds positions with σ above `max_position_stddev_m` (0.5 m in
+  `hornet_depth/config/depth.yaml`), so **props further than about 5 m are not reported**.
+- **One calibration for both sides.** The fake detector projects with, and the depth node
+  triangulates with, the same files: `hornet_front_camera/config/sim/{left,right}.yaml`.
+  They are the ideal pinhole model of the Gazebo cameras (640×480, 1.05 rad FOV, 0.12 m
+  baseline from mech's URDF). A test checks them against the URDF.
+- **TF.** The fake detector broadcasts `map → sim_front_left_rect_optical_frame` from ground
+  truth at each observation's stamp. It is a separate branch of the TF tree, so it does not
+  conflict with localization's `odom → base_link`.
+- **Settings** are under `stereo_rig` in [`config/fake_detector.yaml`](config/fake_detector.yaml):
+  `pixel_stddev_px`, ranges, and `sources` (add `color_threshold` to exercise the depth node's
+  near/far source switching).
+- Not modelled: detector bias (box centre ≠ object centre), wrong left/right matches,
+  occlusion, false positives, and pose error (the TF is ground truth).
+
 ## Where the prop positions come from
 
 [`sauvc_world/config/field_objects.yaml`](../sauvc_world/config/field_objects.yaml)
@@ -86,4 +131,5 @@ colcon test --packages-select sim_object_detection && colcon test-result --verbo
 ```
 
 The geometry, FOV, noise and YAML loading live in `sim_object_detection/detector.py`
-with no ROS imports, so the tests run without a sim.
+with no ROS imports, so the tests run without a sim. `test/test_stereo.py` round-trips
+fake stereo pixels through `hornet_depth`'s actual triangulation.

@@ -13,6 +13,14 @@
     #        to /bottom/objects/<type>/position (the PL contract's two outputs).
     realistic: false
 
+    # true: the front camera is replaced by the front stereo pair (implies realistic).
+    # Visible props become matched left/right pixel centres (StereoObservation on
+    # /front/detections/<type>) that pnl/depth_estimation triangulates into
+    # /objects/<type>/position. Use the stereo:=true launch argument, which also
+    # starts the depth node.
+    stereo: false
+    stereo_replaces_camera: front
+
     stddev_base_m: 0.01          # position sigma at zero range; covariance in perfect mode
     stddev_per_m: 0.05           # extra sigma per metre of range (realistic only)
     dropout_prob: 0.1            # chance a visible prop is missed per update (realistic only)
@@ -41,3 +49,16 @@
         vfov_deg: 60.0
         max_range_m: 4.0
         min_range_m: 0.1
+
+    # Stereo mode only. Intrinsics/baseline come from the calibration YAMLs, which
+    # the depth node also loads (default: hornet_front_camera config/sim/).
+    stereo_rig:
+      # front_camera_left_joint from mech's URDF (the left lens), pitched 30 deg down.
+      xyz: [0.145079738963702, 0.0599997318570378, 0.0414290839752857]
+      rpy: [0.0, 0.523598775598303, 0.0]
+      max_range_m: 8.0         # placeholder, like the single-camera ranges above
+      min_range_m: 0.2         # the depth node rejects anything closer
+      pixel_stddev_px: 1.0     # per-coordinate centre noise of the fake detector
+      sources: [object_detection]  # add color_threshold to exercise source switching
+      confidence: 0.9
+      publish_tf: true         # map -> sim_front_left_rect_optical_frame from ground truth

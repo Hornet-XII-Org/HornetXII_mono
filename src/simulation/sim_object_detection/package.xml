@@ -11,6 +11,11 @@
   <depend>rclpy</depend>
   <depend>nav_msgs</depend>
   <depend>hornet_interfaces</depend>
+  <depend>geometry_msgs</depend>
+  <depend>tf2_ros_py</depend>
+  <depend>hornet_front_camera</depend>
+
+  <exec_depend>hornet_depth</exec_depend>
 
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>launch</exec_depend>
