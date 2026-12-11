@@ -1,0 +1,28 @@
+# Ideal pinhole model of Hornet's Gazebo right front camera (hornet_sim).
+# Derived, not measured: 640x480, horizontal_fov 1.05 rad -> f = 320 / tan(0.525).
+# Baseline 0.12 m = distance between mech's front_camera_left/right_joint (y = +/-0.06).
+# Regenerate if the URDF camera mounts, resolution or FOV change. Simulation only.
+image_width: 640
+image_height: 480
+distortion_model: plumb_bob
+camera_matrix:
+  rows: 3
+  cols: 3
+  data: [552.4670324537112, 0.0, 320.0, 0.0, 552.4670324537112, 240.0, 0.0, 0.0, 1.0]
+distortion_coefficients:
+  rows: 1
+  cols: 5
+  data: [0.0, 0.0, 0.0, 0.0, 0.0]
+rectification_matrix:
+  rows: 3
+  cols: 3
+  data: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+projection_matrix:
+  rows: 3
+  cols: 4
+  data: [552.4670324537112, 0.0, 320.0, -66.29604389444535, 0.0, 552.4670324537112, 240.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+units: metres
+is_example: false
+calibration_id: hornet_sim_front_stereo_v1
+camera_name: sim_front_right
+rectified_frame_id: sim_front_right_rect_optical_frame

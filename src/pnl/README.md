@@ -40,6 +40,14 @@ metric velocity and dynamic grid-based floor height from
 
 Avoid breaking shared ROS topic and TF contracts without coordinating first.
 
+## Other P&L packages
+
+- [`front_camera`](front_camera/README.md) (`hornet_front_camera`): front stereo calibration,
+  rectification and the camera model shared with depth estimation. Includes the sim calibration.
+- [`depth_estimation`](depth_estimation/README.md) (`hornet_depth`): stereo triangulation of
+  matched left/right object centres into `/objects/<type>/position` in `map`. Moved from
+  Hornet-XII-PL, by Hieu Vu.
+
 ## What Is Implemented & What It Corrects
 
 - **Quaternion ESKF (`ekf_localization_node` / `QuaternionEkfEstimator`):**
