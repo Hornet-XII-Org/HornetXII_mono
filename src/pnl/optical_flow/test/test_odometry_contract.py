@@ -9,14 +9,18 @@ import time
 
 # Isolate the fixture from a running AUV or developer's graph.
 os.environ['ROS_DOMAIN_ID'] = str(20 + os.getpid() % 70)
-os.environ['ROS_LOCALHOST_ONLY'] = '1'
+# SHM-only discovery is already local. Forcing UDP localhost breaks that profile.
+if os.environ.get('FASTDDS_BUILTIN_TRANSPORTS') != 'SHM':
+    os.environ['ROS_LOCALHOST_ONLY'] = '1'
 import cv2
 import numpy as np
 import rclpy
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from nav_msgs.msg import Odometry
 from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Image
+from std_msgs.msg import Header, String
 
 
 def wait_until(node, predicate, timeout=5.0):
@@ -63,6 +67,17 @@ def main():
         storage.write('camera_position_body_m', np.zeros((3, 1)))
         storage.release()
 
+        def send_orientation(nanoseconds):
+            pose = PoseWithCovarianceStamped()
+            pose.header.stamp.sec = nanoseconds // 1_000_000_000
+            pose.header.stamp.nanosec = nanoseconds % 1_000_000_000
+            pose.header.frame_id = 'odom'
+            pose.pose.pose.orientation.w = 1.0
+            for axis in range(3, 6):
+                pose.pose.covariance[axis*6+axis] = 1e-8
+            orientations.publish(pose)
+            spin_for(node, .025)
+
         def send(index, pixels, with_orientation=True, offset=0):
             nanoseconds = 10_000_000_000 + index * 100_000_000 + offset
             msg = Image()
@@ -70,14 +85,7 @@ def main():
             msg.header.stamp.nanosec = nanoseconds % 1_000_000_000
             msg.header.frame_id = 'bottom_camera_optical_frame'
             if with_orientation:
-                pose = PoseWithCovarianceStamped()
-                pose.header.stamp = msg.header.stamp
-                pose.header.frame_id = 'odom'
-                pose.pose.pose.orientation.w = 1.0
-                for axis in range(3, 6):
-                    pose.pose.covariance[axis*6+axis] = 1e-8
-                orientations.publish(pose)
-                spin_for(node, .025)
+                send_orientation(nanoseconds)
             msg.encoding = 'mono8'
             msg.height, msg.width = pixels.shape
             msg.step = msg.width
@@ -184,6 +192,70 @@ def main():
                     process.wait()
                 log.close()
                 wait_until(node, lambda: images.get_subscription_count() == 0)
+        # Emulate slow Gazebo. Image and attitude arrive at the same simulation
+        # stamp, but more than orientation_wait_s apart in wall time.
+        clock_pub = node.create_publisher(Clock, '/clock', qos)
+        diagnostics, resets = [], []
+        node.create_subscription(String, '/bottom/flow/diagnostics',
+                                 lambda msg: diagnostics.extend(msg.data.splitlines()), qos)
+        node.create_subscription(Header, '/bottom/flow/reset', resets.append, qos)
+
+        def send_clock(seconds, ns=0):
+            clock = Clock()
+            clock.clock.sec = seconds
+            clock.clock.nanosec = ns
+            clock_pub.publish(clock)
+            spin_for(node, .05)
+
+        previews.clear()
+        outputs.clear()
+        process = subprocess.Popen([
+            binary, '--ros-args', '-p', f'calibration_file:={path}',
+            '-p', 'body_height_m:=2.0', '-p', 'height_std_m:=0.01', '-p', 'input_reliable:=true',
+            '-p', 'opencv_threads:=1', '-p', 'use_sim_time:=true', '-p', 'max_pending_images:=2'])
+        try:
+            wait_until(node, lambda: clock_pub.get_subscription_count() > 0 and
+                       images.get_subscription_count() > 0 and
+                       orientations.get_subscription_count() > 0)
+            send_clock(10)
+            stamp0 = send(0, image, with_orientation=False)
+            spin_for(node, .25)
+            assert not previews, 'Pending image expired while simulation time was paused'
+            send_orientation(stamp0)
+            wait_until(node, lambda: len(previews) == 1)
+            send_clock(10, 100_000_000)
+            stamp1 = send(1, shifted, with_orientation=False)
+            spin_for(node, .25)
+            send_orientation(stamp1)
+            wait_until(node, lambda: len(outputs) == 1)
+            # Three frames await attitude on a frozen clock. Only the oldest
+            # should be evicted; a reset would lose the first surviving pair.
+            prior_resets = len(resets)
+            stamps = [send(1, shifted, with_orientation=False, offset=offset)
+                      for offset in (30_000_000, 60_000_000, 90_000_000)]
+            for stamp in stamps[1:]:
+                send_orientation(stamp)
+            wait_until(node, lambda: len(outputs) == 3)
+            wait_until(node, lambda: any(s.startswith('overflow,') for s in diagnostics))
+            assert [s for s in diagnostics if s.startswith('overflow,')] == [
+                f'overflow,{stamps[0]},0']
+            assert [o.header.stamp.sec * 1_000_000_000 + o.header.stamp.nanosec
+                    for o in outputs] == [stamp1, *stamps[1:]]
+            assert len(resets) == prior_resets, 'Overflow reset a valid tracker pair'
+            print('Queue overflow passed: dropped exactly the oldest frame without a reset.')
+            send_clock(10, 200_000_000)
+            send(2, image, with_orientation=False)
+            send_clock(10, 400_000_000)
+            wait_until(node, lambda: len(previews) == 5)
+            assert len(outputs) == 3, 'Expired image produced odometry'
+            print('Slow simulation test passed: orientation wait follows /clock.')
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
     node.destroy_subscription(sub)
     node.destroy_subscription(preview_sub)
     node.destroy_node()

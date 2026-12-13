@@ -58,12 +58,12 @@ inline cv::Vec3d floorOffset(const cv::Point2f & pixel, const cv::Matx33d & inve
 inline std::vector<cv::Vec2d> metricDisplacements(
   const std::vector<cv::Point2f> & from, const std::vector<cv::Point2f> & to,
   const BottomCalibration & c, const cv::Matx33d & r0, const cv::Matx33d & r1,
-  double body_height, double min_cosine)
+  double height0, double height1, double min_cosine)
 {
   const cv::Matx33d inverse_k = c.k.inv();
   const auto lever_motion = (r1-r0)*c.t_bc;
-  const double h0 = body_height + (r0*c.t_bc)[2];
-  const double h1 = body_height + (r1*c.t_bc)[2];
+  const double h0 = height0 + (r0*c.t_bc)[2];
+  const double h1 = height1 + (r1*c.t_bc)[2];
   std::vector<cv::Vec2d> result;
   result.reserve(from.size());
   for (size_t i = 0; i < from.size(); ++i) {
@@ -104,12 +104,15 @@ inline cv::Vec2d medianDisplacement(const std::vector<cv::Vec2d> & d,
 
 inline MetricEstimate estimateMetric(const std::vector<cv::Point2f> & from,
   const std::vector<cv::Point2f> & to, double dt, const Orientation & o0,
-  const Orientation & o1, double body_height, const BottomCalibration & calibration,
-  const MetricSettings & settings)
+  const Orientation & o1, double height0, double height1, double std0,
+  double height_cov01, const BottomCalibration & calibration,
+  const MetricSettings & settings, const std::optional<AttitudePair> & pair = std::nullopt)
 {
   calibration.validate();
   settings.validate();
-  if (!std::isfinite(dt) || dt <= 0 || !std::isfinite(body_height) || body_height <= 0 ||
+  if (!std::isfinite(dt) || dt <= 0 || !std::isfinite(height0) || height0 <= 0 ||
+    !std::isfinite(height1) || height1 <= 0 || !std::isfinite(std0) || std0 <= 0 ||
+    !std::isfinite(height_cov01) || std::abs(height_cov01) > std0*settings.height_std_m ||
     from.size() != to.size() || from.size() < static_cast<size_t>(settings.min_tracks) ||
     o0.stamp_ns <= 0 || o1.stamp_ns <= o0.stamp_ns ||
     std::abs((o1.stamp_ns-o0.stamp_ns)*1e-9-dt) > 1e-6 ||
@@ -129,9 +132,9 @@ inline MetricEstimate estimateMetric(const std::vector<cv::Point2f> & from,
   }
   const auto r0 = rotation(o0.q), r1 = rotation(o1.q);
   const auto d = metricDisplacements(from, to, calibration, r0, r1,
-    body_height, settings.min_ray_cosine);
+    height0, height1, settings.min_ray_cosine);
   const double threshold = std::max(settings.residual_threshold_m,
-    3*settings.pixel_noise_px*(body_height+cv::norm(calibration.t_bc)) /
+    3*settings.pixel_noise_px*(std::max(height0, height1)+cv::norm(calibration.t_bc)) /
     std::min(calibration.k(0, 0), calibration.k(1, 1)));
   // Deterministic translation consensus in metres AFTER rotation compensation.
   std::vector<size_t> keep;
@@ -183,7 +186,7 @@ inline MetricEstimate estimateMetric(const std::vector<cv::Point2f> & from,
     squared_residuals += residual.dot(residual);
   }
   covariance *= 1.0/(keep.size()*(keep.size()-1));
-  const double pixel_scale = settings.pixel_noise_px*(body_height+cv::norm(calibration.t_bc)) /
+  const double pixel_scale = settings.pixel_noise_px*(std::max(height0, height1)+cv::norm(calibration.t_bc)) /
     std::min(calibration.k(0, 0), calibration.k(1, 1));
   covariance += cv::Matx22d::eye()*(2*pixel_scale*pixel_scale/keep.size());
   // Numerical propagation: systematic calibration/scale errors do not shrink with N.
@@ -193,35 +196,52 @@ inline MetricEstimate estimateMetric(const std::vector<cv::Point2f> & from,
       covariance += (jac*jac.t())*variance;
     };
   const auto mean_for = [&](const BottomCalibration & c, const cv::Matx33d & a,
-      const cv::Matx33d & b, double height) {
-      return meanDisplacement(metricDisplacements(from, to, c, a, b, height,
+      const cv::Matx33d & b, double h0, double h1) {
+      return meanDisplacement(metricDisplacements(from, to, c, a, b, h0, h1,
         settings.min_ray_cosine), keep);
     };
   constexpr double epsilon = 1e-5;
-  add_variance(mean_for(calibration, r0, r1, body_height+epsilon), epsilon,
-    settings.height_std_m*settings.height_std_m);
+  // J Sigma_h J^T includes shared scale and temporal filtering across frames.
+  const auto j0 = (mean_for(calibration, r0, r1, height0+epsilon, height1)-base)/epsilon;
+  const auto j1 = (mean_for(calibration, r0, r1, height0, height1+epsilon)-base)/epsilon;
+  covariance += (j0*j0.t())*(std0*std0) +
+    (j1*j1.t())*(settings.height_std_m*settings.height_std_m) +
+    (j0*j1.t()+j1*j0.t())*height_cov01;
+  cv::Matx33d g0, g1;
   for (int axis = 0; axis < 3; ++axis) {
-    add_variance(mean_for(calibration, perturb(r0, axis, epsilon), r1, body_height),
-      epsilon, o0.variance);
-    add_variance(mean_for(calibration, r0, perturb(r1, axis, epsilon), body_height),
-      epsilon, o1.variance);
+    // Left (world) perturbations match the fixed-axis ROS covariance.
+    // Use the smooth fixed-inlier mean for sensitivity only. The output
+    // retains its robust median; swapping median ranks must not spike R.
+    const auto velocity_for = [&](const cv::Matx33d & a, const cv::Matx33d & b) {
+        const auto m = meanDisplacement(metricDisplacements(from, to, calibration, a, b,
+          height0, height1, settings.min_ray_cosine), keep);
+        return b.t()*cv::Vec3d(m[0]/dt, m[1]/dt, 0);
+      };
+    const auto d0 = (velocity_for(perturb(r0, axis, epsilon), r1) -
+      velocity_for(perturb(r0, axis, -epsilon), r1))/(2*epsilon);
+    const auto d1 = (velocity_for(r0, perturb(r1, axis, epsilon)) -
+      velocity_for(r0, perturb(r1, axis, -epsilon)))/(2*epsilon);
+    for (int row = 0; row < 3; ++row) {
+      g0(row, axis) = d0[row];
+      g1(row, axis) = d1[row];
+    }
     auto c = calibration;
     c.r_bc = perturb(c.r_bc, axis, epsilon);
-    add_variance(mean_for(c, r0, r1, body_height), epsilon,
+    add_variance(mean_for(c, r0, r1, height0, height1), epsilon,
       settings.extrinsic_angle_std_rad*settings.extrinsic_angle_std_rad);
     c = calibration;
     c.t_bc[axis] += epsilon;
-    add_variance(mean_for(c, r0, r1, body_height), epsilon,
+    add_variance(mean_for(c, r0, r1, height0, height1), epsilon,
       settings.lever_arm_std_m*settings.lever_arm_std_m);
   }
   for (int axis = 0; axis < 2; ++axis) {
     auto c = calibration;
     c.k(axis, axis) += epsilon;
     const double focal_std = settings.focal_relative_std*calibration.k(axis, axis);
-    add_variance(mean_for(c, r0, r1, body_height), epsilon, focal_std*focal_std);
+    add_variance(mean_for(c, r0, r1, height0, height1), epsilon, focal_std*focal_std);
     c = calibration;
     c.k(axis, 2) += epsilon;
-    add_variance(mean_for(c, r0, r1, body_height), epsilon,
+    add_variance(mean_for(c, r0, r1, height0, height1), epsilon,
       settings.principal_point_std_px*settings.principal_point_std_px);
   }
   covariance = covariance*(1.0/(dt*dt)) +
@@ -230,13 +250,27 @@ inline MetricEstimate estimateMetric(const std::vector<cv::Point2f> & from,
     covariance(1, 0), covariance(1, 1), 0, 0, 0, settings.unobserved_variance);
   const cv::Vec3d velocity = r1.t()*cv::Vec3d(centre[0]/dt, centre[1]/dt, 0);
   auto body_cov = r1.t()*world_cov*r1;
-  const cv::Matx33d skew(0, -velocity[2], velocity[1], velocity[2], 0, -velocity[0],
-    -velocity[1], velocity[0], 0);
-  body_cov += (skew*skew.t())*o1.variance;
+  if (pair) {
+    const auto cross = g0*pair->cross*g1.t();
+    body_cov += g0*pair->first*g0.t() + g1*pair->second*g1.t() + cross + cross.t();
+  } else {
+    // Cauchy bound for arbitrary dependence when temporal information is missing.
+    body_cov += (g0*g0.t()*o0.variance + g1*g1.t()*o1.variance)*2.;
+  }
   body_cov = (body_cov+body_cov.t())*0.5;
-  if (!finite(velocity) || !finite(body_cov)) {
-    throw std::runtime_error("Nonfinite metric estimate or covariance");
+  if (!finite(velocity) || !positiveDefinite(body_cov)) {
+    throw std::runtime_error("Invalid metric estimate or non-positive covariance");
   }
   return {velocity, body_cov, keep, std::sqrt(squared_residuals/keep.size())};
+}
+
+// Fixed-height callers share a single uncertain scale at both endpoints.
+inline MetricEstimate estimateMetric(const std::vector<cv::Point2f> & from,
+  const std::vector<cv::Point2f> & to, double dt, const Orientation & o0,
+  const Orientation & o1, double height, const BottomCalibration & calibration,
+  const MetricSettings & settings)
+{
+  return estimateMetric(from, to, dt, o0, o1, height, height, settings.height_std_m,
+    settings.height_std_m*settings.height_std_m, calibration, settings);
 }
 }  // namespace auv_flow

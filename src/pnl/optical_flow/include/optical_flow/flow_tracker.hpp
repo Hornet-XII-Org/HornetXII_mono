@@ -21,6 +21,9 @@ struct FlowResult
 class FlowTracker
 {
 public:
+  explicit FlowTracker(size_t min_tracks = 8)
+  : min_tracks_(std::max<size_t>(4, min_tracks)) {}
+
   void reset()
   {
     previous_.release();
@@ -58,10 +61,11 @@ public:
   }
 
 private:
+  size_t min_tracks_;
   FlowResult updateScaled(const cv::Mat & gray)
   {
     FlowResult result;
-    if (!previous_.empty() && previous_.size() == gray.size() && points_.size() >= 8) {
+    if (!previous_.empty() && previous_.size() == gray.size() && points_.size() >= min_tracks_) {
       std::vector<cv::Point2f> next, back;
       std::vector<unsigned char> forward_ok, backward_ok;
       std::vector<float> errors;
@@ -82,7 +86,7 @@ private:
       }
       result.from = from;
       result.to = to;
-      result.valid = from.size() >= 8;
+      result.valid = from.size() >= min_tracks_;
       // Diagnostic displacement only. Metric robust fitting happens after ray
       // projection and orientation compensation in metric_estimator.hpp.
       if (result.valid) {

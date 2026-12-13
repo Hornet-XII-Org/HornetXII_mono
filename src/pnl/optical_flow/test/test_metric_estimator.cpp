@@ -62,11 +62,133 @@ Tracks project(const auv_flow::BottomCalibration & c, const auv_flow::Orientatio
   }
   return tracks;
 }
+void testIncrementalPair()
+{
+  using namespace auv_flow;
+  const CameraNoise noise;
+  const auto eye = cv::Matx33d::eye();
+  const int64_t t = 1000000000LL;
+  const auto q = [&](double dt) {
+      return noise.gyro_density*noise.gyro_density*dt +
+        (noise.bias_std*noise.bias_std + noise.correction_rate*noise.correction_rate)*dt*dt;
+    };
+  for (const auto & step : {std::pair{1e-3, 2e-4}, std::pair{1e-4, 1e-2}}) {
+    OrientationBuffer buffer;
+    for (int i = 0; i <= 7; ++i) {
+      const double p = i < 4 ? step.first : step.second;
+      buffer.add({t+5000000LL*i, {0, 0, 0, 1}, p, eye*p});
+    }
+    for (const auto & endpoints : {std::pair{0LL, 33333333LL}, std::pair{15000000LL, 20000000LL},
+      std::pair{17500000LL, 19500000LL}, std::pair{17500000LL, 32000000LL}})
+    {
+      const auto pair = buffer.pair(t+endpoints.first, t+endpoints.second, noise);
+      require(pair.has_value(), "Valid covariance brackets");
+      const auto p0 = endpoints.first == 17500000LL ? (step.first+step.second)*.5 : step.first;
+      const auto diff = pair->first + pair->second - pair->cross - pair->cross.t();
+      const double expected = q((endpoints.second-endpoints.first)*1.e-9);
+      require(cv::norm(pair->first-eye*p0) < 1e-14 &&
+        cv::norm(pair->cross-pair->first) < 1e-14, "Shared interpolated marginal");
+      require(cv::norm(diff-eye*expected) < 1e-14, "No false rotation at covariance step");
+      if (!endpoints.first) {
+        std::cout << "33.33 ms incremental std: " << std::sqrt(diff(0, 0))*180/CV_PI << " deg\n";
+      }
+    }
+  }
+  OrientationBuffer bad;
+  bad.add({t, {0, 0, 0, 1}, .001, eye*.001});
+  auto indefinite = eye*.001;
+  indefinite(1, 1) = -.01;
+  bad.add({t+10000000, {0, 0, 0, 1}, .001, indefinite});
+  bad.add({t+20000000, {0, 0, 0, 1}, .001, eye*.001});
+  require(!bad.pair(t, t+20000000, noise), "Indefinite intermediate covariance");
+  require(!bad.pair(t, t, noise), "Zero span");
+  bad.add({t+10000000, {0, 0, 0, 1}, .001, eye*.001});
+  require(!bad.pair(t, t+30000000, noise), "No extrapolation");
+  bad.add({t+200000000, {0, 0, 0, 1}, .001, eye*.001});
+  require(!bad.pair(t, t+200000000, noise), "Interior gap invalidates pair");
+}
+
+void testJointMetric()
+{
+  using namespace auv_flow;
+  auto c = calibration();
+  MetricSettings s;
+  s.min_tracks = 6;
+  s.velocity_noise_mps = .012;
+  s.pixel_noise_px = .25;
+  s.height_std_m = .014;
+  const cv::Matx33d zero = cv::Matx33d::zeros(), p = cv::Matx33d::eye()*.001;
+  Orientation a{1000000000LL, {0, 0, 0, 1}, .01}, b{1033333333LL, {0, 0, 0, 1}, .01};
+  const double dt = (b.stamp_ns-a.stamp_ns)*1e-9;
+  auto estimate = [&](const Tracks & tracks, const AttitudePair & pair) {
+      return estimateMetric(tracks.from, tracks.to, dt, a, b, 1.2, 1.2,
+        .014, .014*.014, c, s, pair);
+    };
+  auto still = project(c, a, b, {0, 0, 0}, 1.2);
+  const auto common = estimate(still, {p, p, p});
+  const auto independent = estimate(still, {p, p, zero});
+  const auto incremental = estimate(still, {p, p + cv::Matx33d::eye()*1e-6, p});
+  require(independent.covariance_body(0, 0) > 100*common.covariance_body(0, 0),
+    "Shared tilt cancels in stationary projection");
+  require(incremental.covariance_body(0, 0) > common.covariance_body(0, 0),
+    "Real incremental error inflates velocity uncertainty");
+  auto forward = project(c, a, b, {dt, 0, 0}, 1.2);
+  Tracks off_axis;
+  for (size_t i = 0; i < forward.from.size(); ++i) {
+    if (forward.from[i].x > 340) {
+      off_axis.from.push_back(forward.from[i]);
+      off_axis.to.push_back(forward.to[i]);
+    }
+  }
+  auto yaw = zero;
+  yaw(2, 2) = .01;
+  const auto base = estimate(off_axis, {zero, zero, zero});
+  const auto same = estimate(off_axis, {yaw, yaw, yaw});
+  const auto differential = estimate(off_axis, {zero, yaw, zero});
+  require(std::abs(same.velocity_body[0]-1.) < 1e-4 &&
+    std::abs(same.covariance_body(1, 1)-base.covariance_body(1, 1)) < 1e-10,
+    "Common world yaw cancels including final body-frame rotation at 1 m/s");
+  require(differential.covariance_body(1, 1) > base.covariance_body(1, 1)+.001,
+    "Differential yaw inflates lateral uncertainty");
+
+  std::mt19937 gen(42);
+  std::normal_distribution<float> noise(0, .15);
+  auto tracks = project(c, a, b, {.01, .001, 0}, 1.2);
+  std::vector<double> sigma;
+  for (int trial = 0; trial < 50; ++trial) {
+    Tracks noisy;
+    for (size_t j = 0; j < 13; ++j) {
+      const auto i = j*(tracks.from.size()-1)/12;
+      noisy.from.push_back(tracks.from[i]);
+      noisy.to.push_back(tracks.to[i]+cv::Point2f(noise(gen), noise(gen)));
+    }
+    const auto metric = estimate(noisy, {p*10, p*10, p*10});
+    sigma.push_back(std::sqrt(metric.covariance_body(0, 0)));
+    const auto d = metricDisplacements(noisy.from, noisy.to, c, rotation(a.q), rotation(b.q),
+      1.2, 1.2, s.min_ray_cosine);
+    require(std::abs(metric.velocity_body[0]-medianDisplacement(d, metric.inliers)[0]/dt)
+      < 1e-10, "Robust point estimate still uses the median");
+  }
+  const double mean = std::accumulate(sigma.begin(), sigma.end(), 0.)/sigma.size();
+  double sum = 0.;
+  for (double x : sigma) {sum += (x-mean)*(x-mean);}
+  const double sd = std::sqrt(sum/(sigma.size()-1));
+  std::cout << "50 trials, sigma_x SD: " << sd*1000 << " mm/s\n";
+  require(sd < .001, "Fixed-inlier Jacobian is stable under pixel noise");
+  for (double tilt : {0., CV_PI/12}) {
+    a.q = b.q = quaternion({tilt, 0., 0.});
+    const auto result = estimate(project(c, a, b, {.01, .001, 0}, 1.2), {p, p, p});
+    require(cv::norm(result.covariance_body-result.covariance_body.t()) < 1.e-12 &&
+      positiveDefinite(result.covariance_body), "SPD body covariance at 0 and 15 degrees");
+  }
+}
 }  // namespace
 
 int main(int argc, char ** argv)
 {
   try {
+    testIncrementalPair();
+    testJointMetric();
     auto c = calibration();
     auv_flow::MetricSettings settings;
     settings.height_std_m = 0.01;
@@ -84,6 +206,26 @@ int main(int argc, char ** argv)
     auto estimate = auv_flow::estimateMetric(tracks.from, tracks.to, 0.1, a, b, 2, c, settings);
     require(cv::norm(estimate.velocity_body-expected) < 1e-4, "Metric translation/sign/scale");
     std::cout << "Translation error: " << cv::norm(estimate.velocity_body-expected) << " m/s\n";
+    for (double dz : {-0.12, 0.12}) {
+      // Off-centre features expose radial flow even for a purely vertical dive.
+      auto dive = project(c, a, b, {0, 0, dz});
+      Tracks side;
+      for (size_t i = 0; i < dive.from.size(); ++i) {
+        if (dive.from[i].x > 340) {
+          side.from.push_back(dive.from[i]);
+          side.to.push_back(dive.to[i]);
+        }
+      }
+      auto vertical = auv_flow::estimateMetric(side.from, side.to, .1, a, b,
+        2, 2+dz, .01, 0, c, settings);
+      require(cv::norm(vertical.velocity_body) < 1e-4, "Heave creates no lateral motion");
+      auto mixed = project(c, a, b, motion+cv::Vec3d(0, 0, dz));
+      auto result = auv_flow::estimateMetric(mixed.from, mixed.to, .1, a, b,
+        2, 2+dz, .01, 0, c, settings);
+      require(cv::norm(result.velocity_body-expected) < 1e-4, "Heave with translation");
+      rejected([&]() {auv_flow::estimateMetric(side.from, side.to, .1, a, b,
+          0, 2+dz, .01, 0, c, settings);}, "missing previous height");
+    }
     auto fast_b = b;
     fast_b.stamp_ns = 1050000000LL;
     const auto fast = auv_flow::estimateMetric(tracks.from, tracks.to, .05, a, fast_b, 2, c, settings);

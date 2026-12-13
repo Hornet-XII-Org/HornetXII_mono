@@ -24,7 +24,7 @@ setup(
     zip_safe=True,
     maintainer='Nix Koh',
     maintainer_email='nyxkk@users.noreply.github.com',
-    description='12-state Quaternion ESKF localization for Hornet XII.',
+    description='15-state Quaternion ESKF localization for Hornet XII.',
     license='LicenseRef-Proprietary',
     tests_require=['pytest'],
     entry_points={

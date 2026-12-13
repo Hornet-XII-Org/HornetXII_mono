@@ -9,6 +9,7 @@ ekf_localization_node:
     # Localization output topics
     odometry_topic: /localization/odometry
     orientation_topic: /bottom/orientation
+    imu_bias_topic: /localization/imu_bias
     publish_bottom_orientation: true
 
     # Coordinate frames
@@ -17,18 +18,35 @@ ekf_localization_node:
     base_frame: base_link
 
     # External aiding sensors (depth & magnetometer enabled by default)
+    # Hardware defaults. For use_sim:=true robot:=hornet, launch computes
+    # sensor covariance overrides from hornet_sim/config/hornet_params.yaml.
     use_mag: true
-    mag_yaw_noise_std: 0.08
+    mag_yaw_noise_std: 0.015         # rad, hardware margin
+    mag_ready_samples: 5             # consecutive consistent fields, independent of flow
+    mag_gate_deg: 15.0               # absolute heading and dip innovation limit
+    mag_norm_tolerance: 0.20
+    mag_offset_t: [0.0, 0.0, 0.0]    # hard iron, sensor axes, tesla
+    mag_calibration: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+    replay_horizon_sec: 0.25
+    camera_correction_radps: 0.01   # applies only to posterior corrections, never gyro motion
+    moving_start: true
+    startup_mag_span_sec: 3.0
+    startup_flow_streak: 6
+    startup_flow_span_sec: 1.0  # continuous accepted flow in the immutable prefix
+    startup_align_samples: 0
     use_depth: true                  # FluidPressure (Pa) on depth_topic
-    depth_noise_std: 0.05
+    depth_noise_std: 0.028           # m, hardware fallback only
     depth_relative_to_start: true
     surface_pressure_pa: 101325.0
     pressure_pa_per_meter: 9806.38   # fresh water density 1000 kg/m^3 * g
 
-    # IMU process noise & vertical lock
-    accel_noise_std: 0.25
-    gyro_noise_std: 0.015
-    gyro_bias_rw_std: 1.0e-4
+    # IMU process noise & vertical lock (15-state: b_a explicitly estimated in states 12:15)
+    accel_noise_std: 0.05            # m/s^2/sqrt(Hz) (white VRW 6.87e-4 + vibration/discretization margin)
+    gyro_noise_std: 0.005            # rad/s/sqrt(Hz) (white ARW 4.89e-5 + vibration/turn margin)
+    gyro_bias_rw_std: 5.0e-5         # rad/s/sqrt(s) (initial ZRO +/-0.5 deg/s covered by P0[9:12])
+    accel_bias_rw_std: 1.0e-4        # m/s^2/sqrt(s) (in-run accel bias drift)
+    gyro_bias_init_std: 0.01224744871391589  # rad/s, variance 1.5e-4
+    accel_bias_init_std: 0.25        # m/s^2 (covers +/-20 mg = 0.196 m/s^2 launch zero-g offset with ~1.3x margin)
     gravity_mps2: 9.81
     hold_vertical_zero: false        # automatically disabled when use_depth is true
     max_flow_var: 25.0

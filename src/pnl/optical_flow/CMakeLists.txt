@@ -26,7 +26,6 @@ endforeach()
 install(TARGETS optical_flow_node of_video_player DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS scripts/view_video.py DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
-install(FILES straight_line.MOV DESTINATION share/${PROJECT_NAME}/videos)
 
 if(BUILD_TESTING)
   enable_testing()
@@ -45,7 +44,8 @@ if(BUILD_TESTING)
   target_compile_features(test_flow_tracker PRIVATE cxx_std_17)
   target_include_directories(test_flow_tracker PRIVATE include ${OpenCV_INCLUDE_DIRS})
   target_link_libraries(test_flow_tracker ${OpenCV_LIBS})
-  add_test(NAME flow_tracker COMMAND test_flow_tracker ${CMAKE_CURRENT_SOURCE_DIR}/straight_line.MOV)
+  add_test(NAME flow_tracker COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/test/run_tracker_fixture.py" $<TARGET_FILE:test_flow_tracker>)
 
   add_executable(test_image_message test/test_image_message.cpp)
   target_compile_features(test_image_message PRIVATE cxx_std_17)

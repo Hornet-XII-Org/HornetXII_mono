@@ -5,9 +5,9 @@
 # Generated fx=fy=320 px models approximately 90 deg horizontal FOV at 640x360.
 # An arbitrary focal length does NOT establish the actual video's metric scale.
 # Keep calibrated=0 until intrinsics/FOV or a known floor dimension verify scale.
-calibrated: 1
+calibrated: 0
 # Camera-to-body translation is still unconfirmed; zero below is a placeholder.
-extrinsics_calibrated: 1
+extrinsics_calibrated: 0
 image_width: 640
 image_height: 360
 camera_frame: bottom_camera_optical_frame

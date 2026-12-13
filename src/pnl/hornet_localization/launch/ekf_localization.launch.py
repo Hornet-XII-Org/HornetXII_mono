@@ -1,5 +1,7 @@
 """Launch the 3D ESKF localization pipeline (no Madgwick)."""
 
+from pathlib import Path
+
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
@@ -29,10 +31,17 @@ def _launch_setup(context):
     adapter_arg = LaunchConfiguration('use_bluerov_adapter').perform(context).strip()
     start_adapter = _parse_bool(adapter_arg) if adapter_arg else (use_sim and robot == 'bluerov2')
 
-    ekf_overrides = {
-        'gravity_mps2': ParameterValue(
-            LaunchConfiguration('gravity_mps2'), value_type=float),
-    }
+    ekf_overrides = {}
+    if use_sim and robot == 'hornet':
+        import yaml
+        from ament_index_python.packages import get_package_share_directory
+        from hornet_localization.noise_covariance import hornet_launch_overrides
+        config = Path(get_package_share_directory('hornet_sim')) / 'config' / 'hornet_params.yaml'
+        params = yaml.safe_load(config.read_text())
+        ekf_overrides.update(hornet_launch_overrides(params))
+    gravity = LaunchConfiguration('gravity_mps2').perform(context).strip()
+    if gravity:
+        ekf_overrides['gravity_mps2'] = float(gravity)
 
     if use_sim:
         ekf_overrides['depth_topic'] = (
@@ -105,8 +114,8 @@ def generate_launch_description() -> LaunchDescription:
         ),
         DeclareLaunchArgument(
             'gravity_mps2',
-            default_value='9.81',
-            description='Gravity magnitude subtracted by the ESKF.',
+            default_value='',
+            description='Override gravity (Hornet sim 9.8, otherwise ekf.yaml).',
         ),
         DeclareLaunchArgument(
             'use_mag',

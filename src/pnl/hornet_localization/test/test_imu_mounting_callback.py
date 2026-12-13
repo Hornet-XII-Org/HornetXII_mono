@@ -66,6 +66,9 @@ class FakeNode:
     def create_publisher(self, *args):
         return Mock()
 
+    def get_clock(self):
+        return NS(now=lambda: NS(nanoseconds=100))
+
     def get_logger(self):
         return Mock()
 
@@ -84,6 +87,7 @@ class CallbackTests(unittest.TestCase):
                 'geometry_msgs.msg',
                 PoseWithCovarianceStamped=object,
                 TransformStamped=object,
+                TwistStamped=object,
             ),
             'sensor_msgs': module('sensor_msgs'),
             'sensor_msgs.msg': module(
@@ -114,12 +118,10 @@ class CallbackTests(unittest.TestCase):
         self.node.surface_pressure_pa = 101325.0
         self.node.pressure_pa_per_meter = 9806.38
         self.node.depth_noise_std = 0.05
-        self.node.ekf = NS(
-            predict_imu=Mock(return_value=True),
-            update_depth=Mock(return_value=True),
-            bg=np.zeros(3, dtype=float),
-        )
-        self.node._last_gyro_corr = np.zeros(3, dtype=float)
+        self.node.history = NS(times=[], resets=0, enqueue=Mock(),
+                               predict_imu=Mock(return_value=True))
+        self.node.ekf = NS(bg=np.zeros(3), startup_status='ready')
+        self.node._clock_ns = None
         self.node.get_logger = Mock(return_value=Mock())
         self.node._publish_state = Mock()
 
@@ -147,34 +149,34 @@ class CallbackTests(unittest.TestCase):
         self.node.imu_callback(message(frame='another_imu'))
         self.node.tf_buffer.lookup_transform.assert_called_once_with(
             'base_link', 'another_imu', (1, 0))
-        self.node.ekf.predict_imu.assert_called_once()
+        self.node.history.predict_imu.assert_called_once()
 
     def test_missing_tf_does_not_integrate(self):
         self.node.tf_buffer.lookup_transform.side_effect = MissingTransform('missing')
         self.node.imu_callback(message())
-        self.node.ekf.predict_imu.assert_not_called()
+        self.node.history.predict_imu.assert_not_called()
         self.node._publish_state.assert_not_called()
 
     def test_base_frame_input_does_not_need_lookup(self):
         self.node.imu_callback(message(frame='base_link'))
         self.node.tf_buffer.lookup_transform.assert_not_called()
-        self.node.ekf.predict_imu.assert_called_once()
+        self.node.history.predict_imu.assert_called_once()
 
     def test_empty_frame_does_not_integrate(self):
         self.node.imu_callback(message(frame=''))
-        self.node.ekf.predict_imu.assert_not_called()
+        self.node.history.predict_imu.assert_not_called()
 
     def test_missing_accelerometer_or_gyro_does_not_integrate(self):
         for field in ('linear_acceleration_covariance', 'angular_velocity_covariance'):
             msg = message()
             getattr(msg, field)[0] = -1
             self.node.imu_callback(msg)
-        self.node.ekf.predict_imu.assert_not_called()
+        self.node.history.predict_imu.assert_not_called()
 
     def test_invalid_mount_does_not_integrate(self):
         self.node.tf_buffer.lookup_transform.return_value = mounting(q=(0, 0, 0, 0))
         self.node.imu_callback(message())
-        self.node.ekf.predict_imu.assert_not_called()
+        self.node.history.predict_imu.assert_not_called()
 
     def test_rotated_readings_reach_estimator_with_unset_imu_orientation(self):
         s = math.sqrt(0.5)
@@ -182,7 +184,7 @@ class CallbackTests(unittest.TestCase):
         self.node.tf_buffer.lookup_transform.return_value = mounting(q=q)
         # Raw 6-axis IMU msgs often carry (0, 0, 0, 0) in orientation.
         self.node.imu_callback(message(a=(0, 9.8, 0), w=(0, 1, 0), q=(0, 0, 0, 0)))
-        _, acceleration, gyro = self.node.ekf.predict_imu.call_args.args
+        _, acceleration, gyro = self.node.history.predict_imu.call_args.args
         for a, b in zip(acceleration, (0, 0, 9.8)):
             self.assertAlmostEqual(a, b)
         for a, b in zip(gyro, (0, 0, 1)):
@@ -194,11 +196,11 @@ class CallbackTests(unittest.TestCase):
     def test_offset_first_sample_is_skipped_then_corrected(self):
         self.node.tf_buffer.lookup_transform.return_value = mounting(x=1)
         self.node.imu_callback(message(a=(-4, 0, 9.8), w=(0, 0, 2)))
-        self.node.ekf.predict_imu.assert_not_called()
+        self.node.history.predict_imu.assert_not_called()
         msg = message(a=(-4, 0, 9.8), w=(0, 0, 2))
         msg.header.stamp.nanosec = 100000000
         self.node.imu_callback(msg)
-        self.node.ekf.predict_imu.assert_called_once_with(
+        self.node.history.predict_imu.assert_called_once_with(
             1.1, (0.0, 0.0, 9.8), (0.0, 0.0, 2.0))
 
     def test_depth_callback_converts_fluid_pressure_and_respects_variance(self):
@@ -206,15 +208,40 @@ class CallbackTests(unittest.TestCase):
         self.node.depth_callback(
             pressure_message(t=2, sec_ns=500000000, pressure_pa=101325.0 + 9806.38 * 1.5, variance_pa2=400.0)
         )
-        t_call, depth_call = self.node.ekf.update_depth.call_args.args
+        sensor, t_call, depth_call, variance = self.node.history.enqueue.call_args.args
+        self.assertEqual(sensor, 'depth')
         self.assertAlmostEqual(t_call, 2.5)
         self.assertAlmostEqual(depth_call, 1.5)
-        self.assertAlmostEqual(self.node.ekf.update_depth.call_args.kwargs['depth_var_m2'], 0.0025)
-        self.node._publish_state.assert_called_once()
+        self.assertAlmostEqual(variance, 0.0025)
+        self.node._publish_state.assert_not_called()
+
+    def test_mag_uses_sensor_calibration_before_timestamped_tf(self):
+        node = self.node_module.EkfLocalizationNode()
+        node.mag_offset = np.array([1.e-5, 0, 0])
+        node.mag_cal = np.diag([2., 1., 1.])
+        node.tf_buffer.lookup_transform.return_value = mounting(q=(0, 0, 1, 1))
+        msg = message(frame='mag_link')
+        msg.magnetic_field = vector(3.e-5, 0., 0.)
+        node.mag_callback(msg)
+        node.tf_buffer.lookup_transform.assert_called_once_with('base_link', 'mag_link', (1, 0))
+        np.testing.assert_allclose(node.history.events[0][0], [0, 4.e-5, 0], atol=1e-15)
+        node.tf_buffer.lookup_transform.side_effect = MissingTransform('missing')
+        msg.header.stamp.sec = 2
+        node.mag_callback(msg)
+        self.assertEqual(len(node.history.events), 1)
+
+    def test_clock_rewind_resets_history_and_mount(self):
+        node = self.node_module.EkfLocalizationNode()
+        node._publish_state = Mock()
+        node.imu_callback(message(t=10, frame='base_link'))
+        node._clock_ns = 200
+        node.imu_callback(message(t=1, frame='base_link'))
+        self.assertEqual(node.history.times, [1.0])
+        self.assertEqual(node.history.resets, 1)
 
     def test_depth_callback_ignores_non_finite_fluid_pressure(self):
         self.node.depth_callback(pressure_message(t=2, pressure_pa=float('nan')))
-        self.node.ekf.update_depth.assert_not_called()
+        self.node.history.enqueue.assert_not_called()
         self.node._publish_state.assert_not_called()
 
 

@@ -6,46 +6,44 @@ Normal operation uses rectified images, saved bottom-camera calibration, known f
 
 The source files are [optical_flow_node.cpp](src/optical_flow_node.cpp) and [of_video_player.cpp](src/of_video_player.cpp). There are no pixel-per-second velocity outputs in the interface.
 
-## Run the current video test
+## Optional preview with your own rectified file
 
-Stop older player/detector instances first. In a terminal with your ROS 2 distribution sourced:
+Playback is off by default. Set `VIDEO_PATH` to an existing rectified file
+outside this repository. For a level, nonrotating preview, stop older player
+and detector instances and run in a sourced ROS 2 terminal:
 
 ```bash
-cd ~/Hornet_OF
+# From the ROS workspace root with this checkout under src/pnl
+VIDEO_PATH=/absolute/path/to/your/rectified-file.mp4
 colcon build --packages-select optical_flow --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo &&
 source install/setup.bash &&
 ros2 launch optical_flow optical_flow.launch.py \
-  play_video:=true loop:=true input_reliable:=true \
+  play_video:=true video_path:="$VIDEO_PATH" loop:=true input_reliable:=true \
   assume_fixed_orientation:=true
 ```
 
 In a second sourced terminal, open the annotated video:
 
 ```bash
-cd ~/Hornet_OF
+# From the ROS workspace root with this checkout under src/pnl
 source install/setup.bash
 ros2 run optical_flow view_video.py
 ```
 
-In a third sourced terminal, inspect body-frame velocity in **m/s**:
-
-```bash
-cd ~/Hornet_OF
-source install/setup.bash
-ros2 topic echo /bottom/flow/odometry --field twist.twist.linear
-```
-
-The overlay should say **`TEST fixed attitude`** when a usable velocity estimate exists. The test assumes a level, nonrotating body, a camera pointing straight down with image-up = robot-forward, no distortion, 1 m height with 0.1 m standard deviation, coincident camera/body origins, and generated `fx = fy = 320 px` at 640×360. Body X is forward, Y is left, and Z is up. These speeds are model-based estimates; the generated focal length does not establish the actual video's metric accuracy.
-
-The current [bottom_camera.yaml](config/bottom_camera.yaml) has both confirmation flags set to `1`, allowing the assumed model to be evaluated. These flags do not prove that the calibration is measured or correct. The fixed-attitude switch does not enable missing calibration or bypass other validity checks. Stop and rebuild/re-source after code changes; restart after editing configuration. For real camera/IMU operation, use `assume_fixed_orientation:=false` and supply measured calibration, mounting and timestamped orientation.
+The default [bottom_camera.yaml](config/bottom_camera.yaml) is a 640×360
+placeholder with `calibrated: 0` and `extrinsics_calibrated: 0`. Expect preview
+only. For metric video use a matching, verified `calibration_file` with
+known floor scale. Fixed attitude does not bypass calibration. For Hornet
+Gazebo use the separate 640×480 `hornet_sim_bottom_camera.yaml`, not the
+hardware template. For real operation keep `assume_fixed_orientation:=false`.
 
 ## Build and launch
 
-In a sourced ROS 2 environment, run from the workspace root. The package folder is `~/Hornet_OF/optical_flow`, and its ROS package name is `optical_flow`:
+In a sourced ROS 2 environment, run from the workspace root. The package folder is `src/pnl/optical_flow`, and its ROS package name is `optical_flow`:
 
 ```bash
-cd ~/Hornet_OF
-rosdep install --from-paths optical_flow --ignore-src -r -y &&
+# From the ROS workspace root with this checkout under src/pnl
+rosdep install --from-paths src/pnl/optical_flow --ignore-src -r -y &&
 colcon build --packages-select optical_flow --cmake-args -DCMAKE_BUILD_TYPE=RelWithDebInfo &&
 source install/setup.bash &&
 ros2 launch optical_flow optical_flow.launch.py
@@ -71,7 +69,7 @@ ros2 run optical_flow optical_flow_node --ros-args \
   -p calibration_file:=/absolute/path/to/bottom_camera.yaml
 ```
 
-Restart the node after changing calibration or configuration. Launch arguments `input_reliable`, `assume_fixed_orientation`, and `opencv_threads` override the corresponding YAML settings; their defaults are `false`, `false`, and `0`.
+Restart the node after changing calibration or configuration. Launch arguments `input_reliable`, `assume_fixed_orientation`, and `opencv_threads` override the corresponding YAML settings; their defaults are `use_sim_time` (false on hardware, true for Gazebo), `false`, and `0`. Select `input_reliable:=true` explicitly on the Gazebo bridge; keep it false on best-effort-only hardware.
 
 ## Inputs
 
@@ -89,7 +87,7 @@ For the orientation message:
 - The bottom-right 3×3 block of `pose.covariance` (indices 21–23, 27–29, 33–35) contains orientation covariance in radians². It must be finite, symmetric and positive definite. Zero/unknown covariance and invalid quaternions are rejected. Position and its covariance are not used.
 - Orientation is sampled at **both image timestamps** using quaternion SLERP between bracketing samples; it is never extrapolated or replaced with the latest available attitude. The maximum bracket span is `orientation_max_gap_s` (default 0.1 s).
 
-In normal orientation mode, images wait up to `orientation_wait_s` (default 0.15 s) for matching orientation. The pending queue is capped at `max_pending_images` (default 5). If orientation never arrives, the image still appears on `/bottom/flow/image` with corner tracking and a **preview-only** message; metric odometry is withheld and validity is false. Missing orientation breaks the metric pair, so motion is only published again after two consecutive usable images have matching attitude. Overflow also resets tracking. All streams must use the same acquisition clock, including during bag/video replay.
+In normal orientation mode, images wait up to `orientation_wait_s` (default 0.15 s) for matching orientation. The pending queue is capped at `max_pending_images` (default 5). If orientation never arrives, the image still appears on `/bottom/flow/image` with corner tracking and a **preview-only** message; metric odometry is withheld and validity is false. Missing orientation breaks the metric pair, so motion is only published again after two consecutive usable images have matching attitude. Overflow counts and traces the oldest queued image and discards only that image. Timestamp, attitude and grid checks determine whether the surviving pair can still be used. All streams must use the same acquisition clock, including during bag/video replay.
 
 ## Saved bottom calibration and metric scale
 
@@ -115,7 +113,7 @@ In [config/optical_flow.yaml](config/optical_flow.yaml), set:
 
 The current test configuration uses the requested 1.0 m camera-to-floor height and 0.1 m standard deviation. `body_height_m: 1.0` is provisional: it assumes the camera and body origins coincide. Confirm the camera offset before using this as body-origin height. For a level body, `body_height = camera_height - camera_position_body_m[2]`.
 
-The saved test model assumes no distortion, a centred principal point, `fx = fy = 320 px` at 640×360 (approximately 90° horizontal FOV), and a downward camera with image-up pointing robot-forward. Its mounting rotation maps image-right to body-right, image-up to body-forward, and the optical axis to body-down. The focal length was generated for a hypothetical camera; it was not recovered from the video. Calibration confirmation flags must only be enabled when actual scale and the camera-to-body translation have been verified; flags alone do not turn the generated focal length into a measured calibration. Assuming no distortion alone does not determine focal length or metres per pixel. Acquisition-time robot orientation messages are required in normal mode; the fixed camera mounting rotation does not replace them. The explicit fixed-orientation test mode supplies assumed attitude instead.
+The saved test model assumes no distortion, a centred principal point, `fx = fy = 320 px` at 640×360 (approximately 90° horizontal FOV), and a downward camera with image-up pointing robot-forward. Its mounting rotation maps image-right to body-right, image-up to body-forward, and the optical axis to body-down. The focal length was generated for a hypothetical camera; it was not measured from a recording. Calibration confirmation flags must only be enabled when actual scale and the camera-to-body translation have been verified; flags alone do not turn the generated focal length into a measured calibration. Assuming no distortion alone does not determine focal length or metres per pixel. Acquisition-time robot orientation messages are required in normal mode; the fixed camera mounting rotation does not replace them. The explicit fixed-orientation test mode supplies assumed attitude instead.
 
 At 640×360, use calibration for 640×360. If scaling a 1920×1080 rectified image by one third, scale both focal lengths and both principal-point coordinates consistently with the image resampling convention. The node rejects size mismatches instead of silently rescaling calibration. Tracking may internally downsample larger images to 640 pixels wide; its tracks are mapped back to input-image coordinates before using the saved calibration.
 
@@ -175,24 +173,28 @@ Covariance is a conservative first-order model, not a guarantee against wrong as
 
 ## Video playback and viewing
 
-The global `VIDEO_PATH` near the top of [of_video_player.cpp](src/of_video_player.cpp) selects the default video. Change it and rebuild, or supply `video_path:=/absolute/path/to/video.MOV` without rebuilding. Optional playback is enabled explicitly:
+[of_video_player.cpp](src/of_video_player.cpp) requires an explicit
+`video_path`. Nothing is bundled, generated at build time or installed for
+playback. Keep private recordings outside the repository. With `VIDEO_PATH` set
+as above, use:
 
 ```bash
-ros2 launch optical_flow optical_flow.launch.py play_video:=true loop:=true input_reliable:=true
+ros2 launch optical_flow optical_flow.launch.py \
+  play_video:=true video_path:="$VIDEO_PATH" loop:=true input_reliable:=true
 ```
 
-**Only use this as a rectified input if the selected video has already been rectified using matching calibration.** The player resizes to 640×360 for the supplied 16:9 videos before publication. It publishes `video_input`, remapped by the launch file to `/bottom/image_rect`. It does not provide calibration, actual body orientation or fabricated odometry. A plain video without matching acquisition-time orientation and metric scale cannot produce valid odometry through this interface. If calibration is disabled, corner-tracking preview remains available while metric output is withheld.
+**Only use this as a rectified input if the selected video has already been rectified using matching calibration.** The default output width is 640 px; the player preserves aspect ratio. It publishes `video_input`, remapped by the launch file to `/bottom/image_rect`. It does not provide calibration, actual body orientation or fabricated odometry. A plain video without matching acquisition-time orientation and metric scale cannot produce valid odometry through this interface. If calibration is disabled, corner-tracking preview remains available while metric output is withheld.
 
 For the explicitly assumed **level, nonrotating video test**, use:
 
 ```bash
 ros2 launch optical_flow optical_flow.launch.py \
-  play_video:=true loop:=true input_reliable:=true assume_fixed_orientation:=true
+  play_video:=true video_path:="$VIDEO_PATH" loop:=true input_reliable:=true assume_fixed_orientation:=true
 ```
 
 `assume_fixed_orientation` is **false by default**. Enabling it supplies an identity body-to-reference quaternion at each image's acquisition timestamp inside the estimator, without requiring or publishing `/bottom/orientation` messages. The body must remain level with fixed zero yaw relative to the configured reference. Incoming orientation messages are ignored in this explicit mode; there is no automatic fallback to assumed attitude in normal operation. `fixed_orientation_std_rad` defaults to one degree as a test uncertainty assumption and must remain finite and positive. A startup warning and `TEST fixed attitude` overlay identify these results; the reliable transient-local `/bottom/flow/assumed_orientation` Bool topic reports whether this assumption is enabled.
 
-This mode bypasses only the external-orientation requirement. Calibration confirmation flags, metric scale/height and uncertainty, matching image dimensions/frames, valid acquisition timing, track quality, robust motion consensus and covariance checks still apply. Unknown scale and featureless images still produce no odometry. It does not fabricate zero translation. With the generated focal length, displayed m/s values are **approximate model-based test results**, not validated AUV measurements. Return to `assume_fixed_orientation:=false` when using measured attitude.
+This mode bypasses only the external-orientation requirement. Calibration confirmation flags, metric scale/height and uncertainty, matching image dimensions/frames, valid acquisition timing, track quality, robust motion consensus and covariance checks still apply. Unknown scale and featureless images still produce no odometry. It does not fabricate zero translation. The unverified template permits preview only. Return to `assume_fixed_orientation:=false` when using measured attitude.
 
 A bag containing rectified images and matching orientation is preferable for quantitative replay. Video timestamps are generated from the source frame index and FPS, anchored to the node's clock at startup. They are not an original recorded orientation timeline. Looping inserts a gap to force a tracker reset, so external orientation must follow the replay timeline too.
 
@@ -206,14 +208,14 @@ The viewer requires a graphical desktop; press `q` to close it. Its default topi
 
 The player retains reliable publication. The optional `input_reliable:=true` launch argument also makes the detector request reliable input delivery. This is useful for the delivery-loss issue observed earlier in this session: playback reached 30 publish calls/s, while detection received about 3.5 frames/s despite 9 ms callbacks, and reliable delivery resolved the observed flicker. Both producer and consumer must support the requested reliability; a reliable subscription does not match a best-effort camera publisher. Keep the default sensor-data subscription for best-effort cameras. Reliable retransmission can add latency and cannot fix insufficient bandwidth.
 
-Other launch options: `image_width` (640 by default, 0 preserves the source), `opencv_threads` (0 retains OpenCV's default), `params_file`, and `calibration_file`. The player-only `fps` ROS parameter changes the source timeline if overridden. The source clip `straight_line.MOV` is 30 FPS; processing faster does not create additional captured frames.
+Other launch options: `image_width` (640 by default, 0 preserves the source), `opencv_threads` (0 retains OpenCV's default), `params_file`, and `calibration_file`. The player-only `fps` ROS parameter changes the source timeline if overridden. Processing faster does not create additional captured frames.
 
 The node logs processed-image rate, valid metric odometry rate, and processing time every two seconds. A high image rate with zero odometry can be intentional withholding; read the warning reason. At 30 FPS each image has about 33 ms of processing budget. Raw BGR 640×360 at 30 FPS carries about 21 MB/s per image topic before middleware overhead. Do not infer processing FPS solely from `ros2 topic hz`, which measures reception at that subscriber.
 
 ## Quantitative tests
 
 ```bash
-cd ~/Hornet_OF
+# From the ROS workspace root with this checkout under src/pnl
 colcon test --packages-select optical_flow
 colcon test-result --verbose
 ```
@@ -222,7 +224,7 @@ The test suite includes:
 
 - [test_metric_estimator.cpp](test/test_metric_estimator.cpp): known metric translation/sign/scale; timestamp-to-m/s conversion; combined tilt/yaw/translation; pure rotation with a nonzero camera mounting offset; body-frame covariance including the unobserved direction; covariance sensitivity to height/focal uncertainty; noise plus 25% outliers over 30 trials; and explicit rejection of unknown calibration/scale/uncertainty, bad orientation, nonfinite tracks, incoherent motion, degenerate features and upward rays. It also checks opt-in fixed-attitude timestamps/uncertainty and rejects invalid test assumptions; image tracking through metric conversion, exact/interpolated orientation timing, quaternion normalization, and rejects extrapolation/stale brackets.
 - [test_odometry_contract.py](test/test_odometry_contract.py): launches the **actual C++ node** in an isolated ROS domain, drives stamped synthetic images and orientation, and checks metric values, output timestamp, frame IDs, positive covariance and unobserved-axis covariance. It also verifies timestamp-preserving, nonblank preview output without startup orientation and no metric estimate across a missing-attitude image. It also tests fixed-attitude output without orientation messages while retaining unknown-height and blank-image rejection. It checks that unknown scale, stale orientation in normal mode, blank images, calibration-size mismatch, duplicate/backward timestamps and excessive image gaps produce no odometry, followed by feature recovery.
-- [test_flow_tracker.cpp](test/test_flow_tracker.cpp): synthetic image translations, stationary tracking, internal-resize coordinate restoration, resets, feature loss/recovery, size changes and supplied-video track availability.
+- [test_flow_tracker.cpp](test/test_flow_tracker.cpp): synthetic image translations, stationary tracking, internal-resize coordinate restoration, resets, feature loss/recovery, size changes and tracking over 90 synthetic frames. [The test wrapper](test/run_tracker_fixture.py) exercises OpenCV MJPEG encoding and decoding only in a temporary directory, which it removes on exit.
 - [test_image_message.cpp](test/test_image_message.cpp): image/timestamp round trips, non-contiguous images, row padding, mono/RGB conversion and malformed payload rejection.
 
 Run the numerical C++ tests without ROS, from the package directory:
@@ -234,4 +236,6 @@ g++ -O2 -std=c++17 -Iinclude test/test_metric_estimator.cpp \
 .build-check/test_metric_estimator config/bottom_camera.yaml
 ```
 
-Local numerical results: 66 checks passed; exact translation error about `9.1e-8 m/s`, pure rotation apparent speed about `3.7e-8 m/s`, noisy/outlier velocity RMSE about `0.0011 m/s`, and 30/30 noisy trials within the conservative covariance ellipsoid. These are synthetic numerical tests, not measured AUV accuracy or calibration validation. Full ROS compilation, the actual-node contract test and GUI execution require ROS 2; this editing environment does not have `ament_cmake`.
+These numerical checks and the tracker test do not establish camera
+calibration, real-scene accuracy or live vehicle performance. Run the ROS-node
+contract test with ROS 2 Jazzy; the optional viewer also needs a desktop.

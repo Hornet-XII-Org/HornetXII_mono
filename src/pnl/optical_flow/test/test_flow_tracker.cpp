@@ -16,6 +16,16 @@ int main(int argc, char ** argv)
 {
   try {
     cv::Mat image(480, 640, CV_8UC1, cv::Scalar(0));
+    cv::Mat sparse = image.clone();
+    for (int i = 0; i < 7; ++i) {
+      cv::circle(sparse, {100 + (i % 4)*120, 100 + (i / 4)*160}, 3, cv::Scalar(255), -1);
+    }
+    auv_flow::FlowTracker six(6), eight(8);
+    require(six.update(sparse).corners.size() == 7, "Seven-corner fixture");
+    eight.update(sparse);
+    require(six.update(sparse).valid && !eight.update(sparse).valid,
+      "Respect configured minimum in shallow water");
+
     cv::RNG random(42);
     for (int i = 0; i < 200; ++i) {
       const cv::Point p(random.uniform(20, 620), random.uniform(20, 460));

@@ -4,7 +4,7 @@
   <name>optical_flow</name>
   <version>0.0.0</version>
   <description>Bottom-camera video playback and optical flow velocity estimation for an AUV.</description>
-  <maintainer email="tunglamnokia1908@gmail.com">tunglam</maintainer>
+  <maintainer email="maintainers@example.invalid">tunglam</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
@@ -23,8 +23,10 @@
   <exec_depend>python3-opencv</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
 
+  <test_depend>python3</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
+  <test_depend>rosgraph_msgs</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

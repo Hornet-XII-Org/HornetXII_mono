@@ -79,6 +79,8 @@ struct GridHeightEstimate
   bool fresh_lock{false};         // True if current frame produced a validated grid measurement
   double body_height_m{0.0};      // Filtered body-origin height above floor
   double height_std_m{0.0};       // Effective 1-sigma uncertainty to pass to estimateMetric()
+  double previous_cov_m2{0.0};  // Adjacent filtered errors, before std clamping
+  bool relocked{false};
   double raw_body_height_m{0.0};  // Unfiltered single-frame estimate (when fresh_lock == true)
   double raw_height_std_m{0.0};   // Single-frame uncertainty (when fresh_lock == true)
   double measured_aspect{0.0};    // Measured d_long / d_short (for diagnostics)
@@ -120,6 +122,8 @@ public:
     const Orientation & orientation, const BottomCalibration & calibration)
   {
     GridHeightEstimate out;
+    const double previous_sys = last_sys_var_m2_;
+    double cross_var = height_var_m2_;
 
     // 1. Predict filter covariance forward in time.
     if (initialized_ && last_stamp_ns_ > 0 && stamp_ns > last_stamp_ns_) {
@@ -163,6 +167,7 @@ public:
 
         if (in_gate) {
           const double gain = height_var_m2_ / s_var;
+          cross_var *= 1.0 - gain;
           filtered_height_m_ += gain * innov;
           height_var_m2_ = (1.0 - gain) * height_var_m2_;
           last_sys_var_m2_ = meas.sys_var_m2;
@@ -172,6 +177,7 @@ public:
         } else {
           ++consecutive_outliers_;
           if (consecutive_outliers_ >= settings_.relock_outlier_count) {
+            out.relocked = true;
             // Persistent height shift (e.g., swimming over a ledge): re-lock.
             filtered_height_m_ = meas.body_height_m;
             height_var_m2_ = meas.rand_var_m2;
@@ -191,6 +197,8 @@ public:
       if (out.coast_age_s <= settings_.max_grid_coast_s) {
         out.valid = true;
         out.body_height_m = filtered_height_m_;
+        // Approximate systematic grid scale error as common to both images.
+        out.previous_cov_m2 = cross_var + std::sqrt(previous_sys * last_sys_var_m2_);
         const double eff_std = std::sqrt(height_var_m2_ + last_sys_var_m2_);
         out.height_std_m = std::clamp(
           eff_std, settings_.min_height_std_m, settings_.max_height_std_m);

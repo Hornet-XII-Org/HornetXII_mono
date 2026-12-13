@@ -9,9 +9,6 @@
 #include <rclcpp/rclcpp.hpp>
 #include "optical_flow/image_message.hpp"
 
-// Change this absolute path to select the default input video, then rebuild.
-const std::string VIDEO_PATH = "/home/tunglam/Hornet_OF/optical_flow/wiggle.MOV";
-
 class VideoNode : public rclcpp::Node
 {
 public:
@@ -26,8 +23,10 @@ public:
     }
     RCLCPP_INFO(get_logger(), "OpenCV threads: %d", cv::getNumThreads());
     stats_timer_ = create_wall_timer(std::chrono::seconds(2), [this]() {reportStats();});
-    const auto override_path = declare_parameter<std::string>("video_path", "");
-    const auto path = override_path.empty() ? VIDEO_PATH : override_path;
+    const auto path = declare_parameter<std::string>("video_path", "");
+    if (path.empty()) {
+      throw std::runtime_error("video_path is required for playback; provide a local rectified file");
+    }
     loop_ = declare_parameter<bool>("loop", false);
     image_width_ = declare_parameter<int>("image_width", 640);
     frame_id_ = declare_parameter<std::string>("frame_id", "bottom_camera_optical_frame");

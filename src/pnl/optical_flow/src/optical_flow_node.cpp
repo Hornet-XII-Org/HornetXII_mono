@@ -5,6 +5,9 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <sstream>
+#include <std_msgs/msg/string.hpp>
+#include <std_msgs/msg/header.hpp>
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
 #include <nav_msgs/msg/odometry.hpp>
@@ -20,7 +23,7 @@ class OpticalFlowNode : public rclcpp::Node
 {
   using Clock = std::chrono::steady_clock;
   using Image = sensor_msgs::msg::Image;
-  struct Pending {Image::SharedPtr image; Clock::time_point received;};
+  struct Pending {Image::SharedPtr image; int64_t received_ns;};
 public:
   OpticalFlowNode() : Node("optical_flow_node")
   {
@@ -70,6 +73,15 @@ public:
     if (use_grid_height_) {
       grid_height_.configure(grid_cfg);
     }
+    joint_ = declare_parameter<bool>("joint_attitude", false);
+    noise_.gyro_density = declare_parameter<double>("camera_gyro_density", 0.005);
+    noise_.bias_std = declare_parameter<double>("camera_bias_std", 0.01225);
+    noise_.correction_rate = declare_parameter<double>("camera_correction_rate", 0.01);
+    for (double v : {noise_.gyro_density, noise_.bias_std, noise_.correction_rate}) {
+      if (!std::isfinite(v) || v < 0) {throw std::runtime_error("Invalid camera noise");}
+    }
+    reset_pub_ = create_publisher<std_msgs::msg::Header>("/bottom/flow/reset", 10);
+    diagnostics_ = create_publisher<std_msgs::msg::String>("/bottom/flow/diagnostics", 10);
     min_dt_ = declare_parameter<double>("min_dt_s", 0.005);
     max_dt_ = declare_parameter<double>("max_dt_s", 0.2);
     wait_ = declare_parameter<double>("orientation_wait_s", 0.15);
@@ -93,6 +105,7 @@ public:
     try {
       calibration_.validate();
       settings_.validate();
+      tracker_ = auv_flow::FlowTracker(settings_.min_tracks);
       if ((!use_grid_height_ && height_ <= 0) || calibration_.body_frame != child_frame_) {
         throw std::runtime_error("Body height unknown or calibration body frame mismatches child_frame");
       }
@@ -114,15 +127,27 @@ public:
     if (declare_parameter<bool>("input_reliable", false)) {input_qos.reliable();}
     image_sub_ = create_subscription<Image>("/bottom/image_rect", input_qos,
       [this](Image::SharedPtr image) {
+        const auto time_ns = refreshInputClock();
+        ++callbacks_;
+        int64_t stamp;
+        try {stamp = stampNs(image->header.stamp);}
+        catch (const std::exception & e) {warn(e.what()); return;}
+        if (stamp <= last_arrival_) {++stale_; return;}
+        last_arrival_ = stamp;
+        // Callback and acquisition are in ROS time. Measure queue residence
+        // separately with the same clock even when Gazebo runs below 1x.
+        trace_ << "in," << stamp << "," << now().nanoseconds()-stamp << "\n";
         if (pending_.size() >= capacity_) {
-          const auto expired = pending_.front().image;
+          ++overflow_;
+          trace_ << "overflow," << rclcpp::Time(pending_.front().image->header.stamp).nanoseconds()
+                 << ",0\n";
+          // This image never entered the tracker. Let process() check the
+          // retained image against the last processed stamp, grid and attitude.
           pending_.pop_front();
-          reset();
-          process(expired, nullptr);
         }
-        last_input_ = Clock::now();
-        pending_.push_back({image, last_input_});
-        drain();
+        last_input_ns_ = time_ns;
+        pending_.push_back({image, time_ns});
+        drain(time_ns);
       });
     orientation_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
       "/bottom/orientation", rclcpp::SensorDataQoS(),
@@ -149,13 +174,15 @@ public:
             throw std::runtime_error("Orientation covariance is unknown or nonpositive");
           }
           const auto & q = msg->pose.pose.orientation;
-          orientations_->add({stampNs(msg->header.stamp), {q.x, q.y, q.z, q.w}, eigenvalues[0]});
-          drain();
+          const auto time_ns = refreshInputClock();
+          orientations_->add({stampNs(msg->header.stamp), {q.x, q.y, q.z, q.w}, eigenvalues[0], covariance});
+          drain(time_ns);
         } catch (const std::exception & e) {warn(e.what());}
       });
     timer_ = create_wall_timer(std::chrono::milliseconds(10), [this]() {
-        drain();
-        if (Clock::now()-last_input_ > std::chrono::milliseconds(500) && metric_valid_) {
+        const auto time_ns = refreshInputClock();
+        drain(time_ns);
+        if (time_ns-last_input_ns_ > 500000000 && metric_valid_) {
           reset();
           publishValidity(false);
         }
@@ -165,6 +192,14 @@ public:
         const double elapsed = std::chrono::duration<double>(time-stats_start_).count();
         RCLCPP_INFO(get_logger(), "Flow: %.1f images/s | %.1f metric odometry/s | %.1f ms/image",
           frames_/elapsed, outputs_/elapsed, frames_ ? total_ms_/frames_ : 0.0);
+        RCLCPP_INFO(get_logger(),
+          "Flow totals: callbacks=%zu processed=%zu valid=%zu overflow=%zu expired=%zu "
+          "resets=%zu metric_rejected=%zu fallback=%zu stale=%zu",
+          callbacks_, processed_, valid_count_, overflow_, expired_, resets_, rejected_, fallback_, stale_);
+        std_msgs::msg::String summary;
+        summary.data = trace_.str();
+        if (!summary.data.empty()) {diagnostics_->publish(summary);}
+        trace_.str("");
         stats_start_ = time;
         frames_ = outputs_ = 0;
         total_ms_ = 0;
@@ -172,6 +207,27 @@ public:
   }
 
 private:
+  int64_t refreshInputClock()
+  {
+    // Sensor arrivals slow down with /clock in simulation. Use wall time
+    // only for hardware, processing statistics and warning throttling.
+    const bool simulated = get_clock()->ros_time_is_active();
+    const auto time_ns = simulated ? now().nanoseconds() :
+      std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+    if (simulated != using_sim_clock_ || time_ns < last_clock_ns_) {
+      last_arrival_ = 0;
+      previous_stamp_ = 0;
+      pending_.clear();
+      orientations_->clear();
+      reset();
+      last_input_ns_ = time_ns;
+      publishValidity(false);
+    }
+    last_clock_ns_ = time_ns;
+    using_sim_clock_ = simulated;
+    return time_ns;
+  }
+
   static int64_t stampNs(const builtin_interfaces::msg::Time & stamp)
   {
     if (stamp.sec < 0 || stamp.nanosec >= 1000000000U) {
@@ -181,6 +237,13 @@ private:
   }
   void reset()
   {
+    ++resets_;
+    if (last_arrival_ > 0) {
+      std_msgs::msg::Header header;
+      header.stamp = rclcpp::Time(last_arrival_);
+      header.frame_id = reference_frame_;
+      reset_pub_->publish(header);
+    }
     tracker_.reset();
     grid_height_.reset();
     previous_stamp_ = 0;
@@ -200,7 +263,7 @@ private:
     msg.data = value;
     valid_->publish(msg);
   }
-  void drain()
+  void drain(int64_t time_ns)
   {
     while (!pending_.empty()) {
       auv_flow::Orientation orientation;
@@ -212,24 +275,33 @@ private:
             orientations_->sample(stamp);
         }
         catch (const std::exception & e) {
-          if (std::chrono::duration<double>(Clock::now()-pending_.front().received).count() < wait_) {
+          if ((time_ns-pending_.front().received_ns)*1e-9 < wait_) {
             return;
           }
+          ++expired_;
           warn(e.what());
           const auto image = pending_.front().image;
+          const auto received = pending_.front().received_ns;
           pending_.pop_front();
           // Missing attitude invalidates metric motion, not the visual preview.
-          process(image, nullptr);
+          process(image, nullptr, received);
           continue;
         }
       }
       const auto image = pending_.front().image;
+      const auto received = pending_.front().received_ns;
       pending_.pop_front();
-      process(image, ready_ ? &orientation : nullptr);
+      process(image, ready_ ? &orientation : nullptr, received);
     }
   }
-  void process(const Image::SharedPtr & image, const auv_flow::Orientation * orientation)
+  void process(const Image::SharedPtr & image, const auv_flow::Orientation * orientation,
+    int64_t received)
   {
+    ++processed_;
+    const auto queue_end = using_sim_clock_ ? now().nanoseconds() :
+      std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
+    trace_ << "process," << rclcpp::Time(image->header.stamp).nanoseconds() << ","
+           << queue_end-received << "\n";
     const auto started = Clock::now();
     bool valid = false;
     try {
@@ -281,11 +353,19 @@ private:
       if (ready_ && orientation && !height_available) {text = "Waiting for tile grid lock";}
 
       if (ready_ && height_available && previous_stamp_ &&
-        previous_orientation_valid_ && orientation)
+        previous_orientation_valid_ && orientation && !grid.relocked &&
+        previous_grid_ == grid.valid)
       {
         try {
+          // Skip a pair spanning a fixed/grid source change or a discontinuous re-lock.
+          const double bound = previous_std_ * frame_settings.height_std_m;
+          const double cross = grid.valid ? std::min(grid.previous_cov_m2, bound) : bound;
+          const auto pair = joint_ && !assume_fixed_orientation_ ?
+            orientations_->pair(previous_stamp_, stamp, noise_) : std::nullopt;
+          if (!pair) {++fallback_;}
           const auto estimate = auv_flow::estimateMetric(tracks.from, tracks.to,
-            dt, previous_orientation_, *orientation, frame_height, calibration_, frame_settings);
+            dt, previous_orientation_, *orientation, previous_height_, frame_height,
+            previous_std_, cross, calibration_, frame_settings, pair);
           nav_msgs::msg::Odometry odometry;
           odometry.header.stamp = image->header.stamp;
           odometry.header.frame_id = reference_frame_;
@@ -308,6 +388,8 @@ private:
             }
           }
           odometry_->publish(odometry);
+          ++valid_count_;
+          trace_ << "out," << stamp << "," << now().nanoseconds()-stamp << "\n";
           ++outputs_;
           valid = true;
           text = cv::format("%s: vx %.3f vy %.3f m/s | h %.2f +/- %.2f m%s",
@@ -318,10 +400,17 @@ private:
             cv::arrowedLine(frame, tracks.from[i], tracks.to[i],
               cv::Scalar(0, 255, 0), 1);
           }
-        } catch (const std::exception & e) {warn(e.what());}
+        } catch (const std::exception & e) {
+          ++rejected_;
+          trace_ << "reject," << stamp << ",0\n";
+          warn(e.what());
+        }
       }
       previous_stamp_ = stamp;
-      previous_orientation_valid_ = orientation != nullptr;
+      previous_orientation_valid_ = orientation != nullptr && height_available;
+      previous_height_ = frame_height;
+      previous_std_ = frame_settings.height_std_m;
+      previous_grid_ = grid.valid;
       if (orientation) {previous_orientation_ = *orientation;}
       for (const auto & p : grid.grid_corners) {
         cv::drawMarker(frame, p, cv::Scalar(255, 0, 255), cv::MARKER_CROSS, 9, 1);
@@ -352,13 +441,24 @@ private:
   auv_flow::Orientation previous_orientation_;
   std::deque<Pending> pending_;
   std::string reference_frame_, child_frame_;
+  double previous_height_{0}, previous_std_{0};
+  bool previous_grid_{false};
   double height_, min_dt_, max_dt_, wait_, fixed_orientation_std_rad_;
   size_t capacity_;
   bool ready_{false}, metric_valid_{false}, previous_orientation_valid_{false};
-  bool assume_fixed_orientation_{false};
-  int64_t previous_stamp_{0};
-  Clock::time_point last_input_{Clock::now()}, last_warning_{Clock::now()-std::chrono::seconds(3)};
+  bool assume_fixed_orientation_{false}, using_sim_clock_{false};
+  int64_t previous_stamp_{0}, last_clock_ns_{0}, last_input_ns_{0};
+  Clock::time_point last_warning_{Clock::now()-std::chrono::seconds(3)};
   Clock::time_point stats_start_{Clock::now()};
+  int64_t last_arrival_{0};
+  size_t stale_{0};
+  rclcpp::Publisher<std_msgs::msg::Header>::SharedPtr reset_pub_;
+  auv_flow::CameraNoise noise_;
+  bool joint_{false};
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr diagnostics_;
+  std::ostringstream trace_;
+  size_t callbacks_{0}, processed_{0}, valid_count_{0}, overflow_{0}, expired_{0};
+  size_t resets_{0}, rejected_{0}, fallback_{0};
   size_t frames_{0}, outputs_{0};
   double total_ms_{0};
   rclcpp::Subscription<Image>::SharedPtr image_sub_;
