@@ -85,6 +85,8 @@ class DepthYawOdometry(Node):
             field.x, field.y, cfg['magnetic_declination_rad'],
             cfg['world_yaw_offset_rad'])
 
+        print(f"z: {z}, yaw: {yaw}")
+
         odom = Odometry()
         # Depth is measured at this stamp; magnetic data is within sync_slop_sec.
         odom.header.stamp = pressure.header.stamp

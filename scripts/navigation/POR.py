@@ -4,15 +4,6 @@ import time
 from nav_msgs.msg import Odometry
 from geometry_msgs.msg import Pose, Twist
 
-'''
-- run badLocalization, which publishes only z and yaw with 
-ros2 run hornet_localization bad_localization
-
-- run controller with ros2 run auv_controls PIDController
-
-- run the python script python3 scripts/navigation/POR.py
-'''
-
 
 """
 0: dive down
@@ -25,7 +16,8 @@ stage = 0
 swimForwardDuration = 4 #s
 delayBetweenStages = 1 #s
 depth = -0.5
-swimSpeed = 3.0
+swimSpeedLinear = 10.0
+swimSpeedAngular = 2.0
 
 
 # Determined on script start
@@ -84,7 +76,7 @@ def main():
             #swim forward
             elif (stage == 1):                  
                 twist = Twist()
-                twist.linear.x = swimSpeed
+                twist.linear.x = swimSpeedLinear
 
                 twistPublisher.publish(twist)  
                 if (time.perf_counter() - timer > swimForwardDuration):
@@ -97,7 +89,7 @@ def main():
             #180
             elif (stage == 2):
                 twist = Twist()
-                twist.angular.z = swimSpeed
+                twist.angular.z = swimSpeedAngular
 
                 twistPublisher.publish(twist)
                 reverseHeading = math.atan2(math.sin(forwardHeading + math.pi), math.cos(forwardHeading + math.pi))
@@ -105,7 +97,7 @@ def main():
                 if (abs(headingError) < 0.1):
                     print("swimming back")       
                     twistPublisher.publish(Twist())
-                    time.sleep(delayBetweenStages)                                        
+                    time.sleep(delayBetweenStages)
                     stage += 1
                     timer = time.perf_counter() 
 
@@ -113,7 +105,7 @@ def main():
             # swim back
             elif (stage == 3):
                 twist = Twist()
-                twist.linear.x = swimSpeed
+                twist.linear.x = swimSpeedLinear
 
                 twistPublisher.publish(twist)  
                 if (time.perf_counter() - timer > swimForwardDuration):

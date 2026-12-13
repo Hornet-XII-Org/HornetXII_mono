@@ -25,8 +25,8 @@
 #define THRUSTER_COMMAND "hornet/thruster{}/cmd_thrust"
 #define CMD_TOPIC "/cmd_vel"
 
-#define PID_FWD_LIMIT 5.25 * 2
-#define PID_REV_LIMIT -4.1 * 2
+#define PID_FWD_LIMIT 5.25 * 2 * 9.80665 // in Kg f
+#define PID_REV_LIMIT -4.1 * 2 * 9.80665 // in Kg f
 
 class PIDController : public rclcpp::Node 
 {
@@ -66,6 +66,7 @@ public:
 
         //initializing and declaring callbacks for PID controller in the x, y, z and yaw direction
         this->strategy.type = control_toolbox::AntiWindupStrategy::CONDITIONAL_INTEGRATION;
+        this->strategy.error_deadband = 0.10;
         const std::array<std::string, 4> dirs{"x", "y", "z", "yaw"};        
         for (int i = 0;i < 4; i++) {        
             const std::string direction = dirs[i];
@@ -201,8 +202,9 @@ public:
     control_toolbox::AntiWindupStrategy strategy = [] {
         control_toolbox::AntiWindupStrategy value;
         value.type = control_toolbox::AntiWindupStrategy::CONDITIONAL_INTEGRATION;
+        value.error_deadband = 0.06;
         return value;
-    }();
+    }();    
     std::array<control_toolbox::Pid, 4> pids = {
         control_toolbox::Pid(0.0, 0.0, 0.0, 10.0, -10.0, this->strategy),
         control_toolbox::Pid(0.0, 0.0, 0.0, 10.0, -10.0, this->strategy),
@@ -254,7 +256,8 @@ public:
         last_command = std::chrono::steady_clock::now();
         // if (this->get_parameter("control_mode").as_string() == "direct")
         // {
-        commandForceXY(msg->linear.x * 5, msg->linear.y * 5, msg->angular.z * 5);
+        // commandForce(msg->linear.x, msg->linear.y, msg->linear.z, msg->angular.z);
+        commandForceXY(msg->linear.x, msg->linear.y, msg->angular.z);
             // return; 
         // }        
     }
@@ -409,7 +412,7 @@ public:
         Eigen::VectorXd allocation(4);
         allocation = tamInverse * effort;        
         
-        //thruster1 to thruster4
+        //thruster1 to thruster4        
         publishThrust(0, allocation(0));
         publishThrust(1, allocation(1));
         publishThrust(2, allocation(2));
@@ -419,7 +422,7 @@ public:
     void commandForceZ(float z) {
         double individualZEffort = -z/4;
 
-        //thruster5 to thruster8
+        //thruster5 to thruster8        
         publishThrust(4, individualZEffort);
         publishThrust(5, individualZEffort);
         publishThrust(6, individualZEffort);
@@ -433,6 +436,8 @@ public:
         const double command = value * coefficient;
         msg.data = std::isfinite(command) && std::isfinite(limit) && limit > 0.0 ?
             std::clamp(command, -limit, limit) : 0.0;
+
+        RCLCPP_INFO(this->get_logger(), "t%d: %.3f", idx, command);  
         this->thrusterPub[idx]->publish(msg);
     }
 
