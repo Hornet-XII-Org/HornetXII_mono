@@ -49,4 +49,11 @@ def test_bench_cli_is_explicit_and_rejects_hardware_before_ros_import():
             parse_config(args)
     cfg = parse_config(['--voltage', '16', '--interface', 'socketcan', '--enable-hardware', '--channel', 'can0'])
     assert cfg.enable_hardware
-    assert 'rclpy' not in sys.modules
+    # Other integration tests may already have imported ROS in this pytest process.
+    # Check the CLI's import boundary in a fresh interpreter, not global test order.
+    import subprocess
+    script = ("import sys; from hornet_can.bench_ros import parse_config; "
+              "parse_config(['--voltage','16','--interface','socketcan','--enable-hardware']); "
+              "assert 'rclpy' not in sys.modules")
+    result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

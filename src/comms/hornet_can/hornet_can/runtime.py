@@ -104,8 +104,9 @@ def open_bus(config, factory=None):
 
 
 class Bridge:
-    def __init__(self, config):
+    def __init__(self, config, *, frame_observer=None):
         self.config = validate_config(config)
+        self.frame_observer = frame_observer
         self.heartbeat = HeartbeatMonitor(self.config['heartbeat_timeout_s'], self.config['heartbeat_timeouts_s'])
         self.counters = Counter()
         self.latest = {}  # known classic IDs only: bounded by the registry
@@ -162,6 +163,13 @@ class Bridge:
                 self.counters['decode_errors'] += 1
             # Retain every delivered raw frame even when type/DLC/semantic decoding fails.
             self.log.record(record)
+            if self.frame_observer is not None:
+                try:
+                    self.frame_observer(record, received)
+                except Exception as exc:
+                    self.io_fault = True
+                    self.safety.fault('receive observer failure: ' + str(exc))
+                    break
             if (record['message_name'] != 'UNKNOWN' and msg.dlc == len(msg.data)
                     and 0 <= msg.dlc <= 8):
                 name = record['message_name']

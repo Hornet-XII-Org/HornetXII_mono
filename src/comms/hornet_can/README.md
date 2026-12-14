@@ -1,12 +1,23 @@
 # hornet_can — v0.9 receive-first bringup + isolated single/group thruster bench
 
 **The default receiver/bridge still blocks physical TX, including heartbeat and
-TSTOP. The separate `can_bench` entry point intentionally permits explicit,
-operator-controlled single/group thruster physical bench TX; see `BENCH.md` before use.**
+TSTOP. Separate `can_bench` and `can_vehicle_bridge` entry points permit only
+explicitly opted-in physical TX. See `BENCH.md` for the bounded bench path and
+[VEHICLE.md](VEHICLE.md) for the stopped-by-default eight-channel vehicle path.**
 Neither path is an emergency stop or permission to energize actuators. The application
 never configures pinmux, bitrate, network interfaces or root privileges. An
 active SocketCAN controller may still ACK received traffic: application RX-only
 is **not** hardware listen-only.
+
+## Advisory LEDs and opt-in vehicle TX
+
+The leak pressure revision (0x001, uint16 centi-kPa + uint32 tick) feeds advisory
+red flashing below 113 kPa; either battery below 14.8 V feeds blue. Both alternate
+red/off/blue/off. SPI is separately opt-in and runs off the CAN executor.
+`can_sensor_bridge` remains receive-only; `can_vehicle_bridge` adds eight distinct
+Float64-newton inputs, neutral ACK arming, freshness/feedback guards and CAN output,
+with TX disabled by default. No controller or mission is launched automatically.
+See [VEHICLE.md](VEHICLE.md) for configuration, safety gates and verification limits.
 
 ## Typed receive-only sensor bridge
 
@@ -61,17 +72,24 @@ The base contract is the user-supplied `HORNET_CAN_Software_Notes_v0.9.pdf`
 8a20854f58d93ddab37282cf94a0c916ab365cba62cf9cd199c58651fd5644df
 ```
 
-It **supersedes** the stale `/home/km/jetson/hornet_protocol.py` v0.8 for
-thruster/servo fields. That original remains untouched (SHA-256
-`e9ce50b7f36a58d5b4bfee442e6f5a14afcb646a233ec3ca2a1614bfcb4d9698`).
-Do not treat its signed centinewton actuator decoder as v0.9. There is no
-format auto-detection: both versions have the same DLC. The original supplier
-files, PDF and source CSVs are not modified or executed. No PDF is redistributed.
+The current `/home/km/jetson/hornet_protocol.py` was re-read as a v0.9 PWM
+packer reference (SHA-256
+`03944c4bf2ce6942f545ce75d121ab522fda845790b584a37dbe01a7dcea3d70`).
+Its leak decoder returns raw numeric counts, while its depth decoder still uses
+the obsolete millimetre layout; do not reuse that depth decoding. The bridge uses
+the separately confirmed pressure layouts below. Earlier signed-centinewton
+actuator layouts are not auto-detected. Supplier files, PDF and source CSVs were
+not modified or executed; no PDF is redistributed.
 
-The user-confirmed SNS_DEPTH pressure revision below supersedes only the PDF's
-depth-in-millimetres layout. Other layouts, including SNS_LEAK, are unchanged;
-the newer MCU sketch alone does not establish their byte packing without its
-`Hornet_CAN.h`. The pressure revision is not claimed to come from the v0.9 PDF.
+The user-confirmed SNS_DEPTH pressure revision below supersedes the PDF's
+depth-in-millimetres layout. The subsequently supplied SNS_LEAK protocol photo
+supersedes its boolean leak layout: standard ID 0x001, exact DLC 6, little-endian
+uint16 centi-kPa followed by uint32 acquisition microseconds, at 50 Hz. Raw
+0..65534 converts to Pa by multiplying by 10. Reserved raw 65535 is withheld as
+`pressure_pa=None`; its specific firmware invalid/error meaning is unconfirmed.
+Neither pressure revision is claimed to come from the v0.9 PDF. Other layouts
+are unchanged; the newer MCU sketch alone does not establish their byte packing
+without its `Hornet_CAN.h`.
 
 This establishes a **supplied software contract, not the version flashed
 on any running board**, verified timing, calibrated axes, or powered-actuation
@@ -102,7 +120,7 @@ is **at the end**, not the beginning. Timing has **no status field**.
 | Canonical name (ID_ prefix omitted) | ID | DLC | Wire fields / decoded units | Expected Hz |
 | --- | --- | --- | --- | --- |
 | JETSON_THR_TSTOP | 0x000 | 1 | B; nonzero = stop thrusters | 10 |
-| SNS_LEAK | 0x001 | 5 | BI: leak bool, tick_us | 1 |
+| SNS_LEAK | 0x001 | 6 | HI: uint16 centi-kPa (10 Pa/count), uint32 tick_us; pressure_pa, t_us; reserved FFFF withheld as None | 50 |
 | JETSON_THR_A / B | 0x010 / 011 | 8 | H3H: sequence, T1–3 / T4–6 PWM microseconds, unsigned | 50 each |
 | JETSON_THR_C | 0x012 | 8 | H2HBB: sequence, T7–8 PWM microseconds, ARM bit0, version=9 | 50 |
 | JETSON_THR_SERVO | 0x013 | 8 | HHHBB: sequence, reserved=0, reserved=0, servo flags, version=9 | 50 |
@@ -342,10 +360,11 @@ expected/observed rates and errors. TTY redraws; non-TTY appends without ANSI.
 
 ## Original receiver/bridge safety and remaining whole-vehicle actuation gates
 
-This section describes the unchanged `Safety`/`Bridge` path, not the separately
-selected `can_bench` implementation documented in **BENCH.md**. No production
-whole-vehicle physical sender is enabled. Existing receiver commands/configs
-remain RX-only. The bench does not use these eight-channel subscriptions.
+This section describes only the unchanged original `Safety`/`Bridge` path, not
+`can_bench` (**BENCH.md**) or the new explicitly gated `can_vehicle_bridge`
+(**VEHICLE.md**). Existing receiver commands/configs remain RX-only; enabling the
+vehicle sender requires its separate entry point and opt-ins. The bench does not
+use the original bridge's eight-channel subscriptions.
 
 - Startup DISARMED; no automatic rearm/reconnect-to-armed behavior.
 - Both safety state machine and transport independently block SocketCAN TX;
@@ -383,9 +402,10 @@ remain RX-only. The bench does not use these eight-channel subscriptions.
 - MCU outputs **resume automatically when frames return**. Software latching,
   reviewed stop ownership, fresh neutral-before-release sequencing, independent
   MCU watchdog verification, actual sign/order/voltage calibration, hardware arm
-  acknowledgement and a single-owner real-time sender are prerequisites for a
-  future physical TX implementation. There is **no heartbeat/TSTOP/servo sender**
-  in this change, so this mapping does not enable powered use.
+  acknowledgement and a single-owner sender are required for physical TX.
+  The original `Safety`/`Bridge` path has **no heartbeat/TSTOP/servo sender**;
+  the new separate vehicle path implements guarded streams as described in
+  **VEHICLE.md**. Its existence does not verify MCU watchdogs or actuator readiness.
 - The pure servo codec packs zero reserved words, a rising-edge servo1 trigger
   bit0 and held hinge state in bits1–2 (0 STOP / 1 CCW / 2 CW); 3 and other bits
   are rejected. It is not a pair of pulse-width fields and has no send path.

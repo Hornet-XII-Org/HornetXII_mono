@@ -1,0 +1,24 @@
+# Safe startup profile: no CAN transmissions or automatic arming.
+# Select and confirm actual voltage/signs/limits before explicitly enabling TX.
+can_vehicle_bridge:
+  ros__parameters:
+    interface: socketcan
+    channel: can0
+    enable_tx: false
+    enable_hardware: false
+    protocol_confirmed: false
+    mapping_confirmed: false
+    thruster_voltage_v: 0.0  # REQUIRED static T200 table: 10,12,14,16,18,20 V
+    thrust_limits_n: [2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+    thrust_signs: [1, 1, 1, 1, 1, 1, 1, 1]  # MUST verify each installed channel
+    pwm_min_us: 1400
+    pwm_max_us: 1600
+    command_timeout_s: 0.25
+    max_skew_s: 0.05
+    initial_command_timeout_s: 1.0
+    max_active_s: 60.0
+    led_enabled: false
+    led_pixel_count: 30
+    leak_threshold_kpa: 113.0
+    battery_threshold_v: 14.8
+    log_directory: ~/.ros/hornet_can/vehicle

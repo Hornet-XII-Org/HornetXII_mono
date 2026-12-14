@@ -17,9 +17,12 @@ def generate_launch_description():
         'pressure_frame_id': ('pressure_sensor', 'Pressure sensor frame'),
     }
     return LaunchDescription([
+        DeclareLaunchArgument('led_enabled', default_value='false',
+                              description='Explicit SPI LED hardware opt-in; no CAN TX'),
         *[DeclareLaunchArgument(name, default_value=default, description=description)
           for name, (default, description) in arguments.items()],
         Node(package='hornet_can', executable='can_sensor_bridge', output='screen',
              parameters=[{name: ParameterValue(LaunchConfiguration(name), value_type=str)
-                          for name in arguments}, {'use_sim_time': False}]),
+                          for name in arguments}, {'use_sim_time': False,
+                          'led_enabled': ParameterValue(LaunchConfiguration('led_enabled'), value_type=bool)}]),
     ])

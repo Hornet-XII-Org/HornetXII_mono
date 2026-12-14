@@ -12,6 +12,7 @@ pytestmark = pytest.mark.skipif(importlib.util.find_spec('launch_ros') is None,
     {},
     {'interface': 'virtual', 'channel': '123', 'mag_frame_id': 'false',
      'log_directory': '/logs/sensor: raw'},
+    {'led_enabled': 'true'},
 ])
 def test_sensor_launch_is_receive_only_and_keeps_arguments_as_strings(overrides):
     from launch import LaunchContext
@@ -38,6 +39,9 @@ def test_sensor_launch_is_receive_only_and_keeps_arguments_as_strings(overrides)
     for values in evaluate_parameters(context, nodes[0]._Node__parameters):
         parameters.update(values)
     assert parameters['use_sim_time'] is False
+    assert parameters['led_enabled'] is (overrides.get('led_enabled', 'false') == 'true')
     for declaration in declarations:
+        if declaration.name == 'led_enabled':
+            continue
         assert isinstance(parameters[declaration.name], str)
         assert parameters[declaration.name] == context.launch_configurations[declaration.name]

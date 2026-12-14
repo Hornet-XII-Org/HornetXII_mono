@@ -44,3 +44,9 @@ def test_receive_config_forces_all_tx_gates_off_without_mutating_caller():
     assert not any(result[k] for k in ('enable_tx', 'protocol_confirmed', 'heartbeat_layout_confirmed'))
     assert result['sensor_protocol_confirmed'] is True
     assert cfg['enable_tx'] is True and cfg['sensor_protocol_confirmed'] is False
+
+
+def test_sensor_factory_exposes_controlled_runtime_and_led_injection():
+    import inspect
+    parameters = inspect.signature(module().create_node).parameters
+    assert {'runtime_factory', 'configure_node', 'led_factory'} <= set(parameters)

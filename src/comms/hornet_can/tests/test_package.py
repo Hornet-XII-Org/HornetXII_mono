@@ -43,3 +43,13 @@ def test_ament_package_and_launch_install_contract():
 def test_sensor_only_entrypoint_and_launch_are_packaged():
     assert 'can_sensor_bridge = hornet_can.sensor_ros:main' in (ROOT/'setup.py').read_text()
     assert (ROOT/'launch'/'sensors.launch.py').is_file()
+
+
+def test_vehicle_entrypoint_and_default_profile_cannot_enable_motion():
+    import yaml
+    assert 'can_vehicle_bridge = hornet_can.vehicle_ros:main' in (ROOT/'setup.py').read_text()
+    assert (ROOT/'launch'/'vehicle.launch.py').is_file()
+    parameters = yaml.safe_load((ROOT/'config'/'vehicle.yaml').read_text())['can_vehicle_bridge']['ros__parameters']
+    for key in ('enable_tx', 'enable_hardware', 'protocol_confirmed', 'mapping_confirmed'):
+        assert parameters[key] is False
+    assert parameters['thruster_voltage_v'] == 0.0

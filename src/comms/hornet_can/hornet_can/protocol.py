@@ -1,4 +1,4 @@
-"""Software notes v0.9 plus user-confirmed depth pressure layout; firmware unverified.
+"""Software notes v0.9 plus user-confirmed pressure layouts; firmware unverified.
 
 Pure decoding only. No bus, setup, sender, command retry, or firmware detection.
 """
@@ -6,7 +6,7 @@ import struct
 from typing import Any
 from .registry import FRAME_FLAGS
 
-PROVENANCE = 'HORNET_CAN_Software_Notes_v0.9.pdf; SHA256 8a20854f58d93ddab37282cf94a0c916ab365cba62cf9cd199c58651fd5644df; SNS_DEPTH user-confirmed absolute/baseline uint16 centi-kPa + uint32 tick; running firmware unverified'
+PROVENANCE = 'HORNET_CAN_Software_Notes_v0.9.pdf; SHA256 8a20854f58d93ddab37282cf94a0c916ab365cba62cf9cd199c58651fd5644df; SNS_DEPTH user-confirmed absolute/baseline uint16 centi-kPa + uint32 tick; SNS_LEAK user-supplied photo uint16 centi-kPa + uint32 tick at 50 Hz, FFFF withheld as unavailable (sentinel semantics unconfirmed); running firmware unverified'
 ACO_STATUS = {0: 'NO_PING', 1: 'OK', 2: 'UNSTABLE'}
 ACO_GEOMETRY = {0: 'OK', 1: 'VERTICAL', 2: 'CHANNELS', 3: 'ALIASED_GEOMETRY',
                 4: 'PHASE_CLOSURE', 5: 'OUTSIDE_UNIT_DISK', 254: 'DETECTION_ONLY', 255: 'UNKNOWN'}
@@ -25,13 +25,13 @@ ACO_RESULTS = {0: 'accepted', 1: 'rejected: not calibrated (send g first)',
                4: 'rejected: unknown opcode', 5: 'no change (already in that state)'}
 
 
-EXPECTED_HZ = {0x00: 10, 0x01: 1, 0x10: 50, 0x11: 50, 0x12: 50, 0x13: 50,
+EXPECTED_HZ = {0x00: 10, 0x01: 50, 0x10: 50, 0x11: 50, 0x12: 50, 0x13: 50,
                0x18: 0, 0x20: 50, 0x21: 200, 0x22: 200, 0x23: 50, 0x24: 10,
                0x25: 200, 0x40: 0, 0x41: 0, 0x42: 0, 0x43: 0, 0x50: 20,
                0x51: 20, 0x70: 10, 0x71: 10, 0x72: 10, 0x73: 10, 0x74: 20}
 
 # Exact classic-CAN lengths. Only ACO heartbeat permits one trailing padding byte.
-LENGTHS = {0x00: (1,), 0x01: (5,), 0x10: (8,), 0x11: (8,), 0x12: (8,),
+LENGTHS = {0x00: (1,), 0x01: (6,), 0x10: (8,), 0x11: (8,), 0x12: (8,),
            0x13: (8,), 0x18: (2, 6), 0x20: (8,), 0x21: (8,), 0x22: (8,),
            0x23: (8,), 0x24: (6,), 0x25: (6,), 0x40: (8,), 0x41: (5,),
            0x42: (6,), 0x43: (8,), 0x50: (8,), 0x51: (4,), 0x70: (4,),
@@ -69,8 +69,10 @@ def decode(aid, data, dlc=None, **flags) -> dict[str, Any]:
     if aid == 0x00:
         return {'stop': d[0] != 0}
     if aid == 0x01:
-        leak, tick = struct.unpack('<BI', d)
-        return {'leak': bool(leak), 't_us': tick}
+        pressure, tick = struct.unpack('<HI', d)
+        # Photo confirms raw 0..65534. Withhold reserved FFFF conservatively;
+        # its firmware invalid/error meaning has not been established.
+        return {'pressure_pa': None if pressure == 65535 else pressure * 10, 't_us': tick}
     if aid in (0x10, 0x11, 0x12):
         n = 2 if aid == 0x12 else 3
         first = {0x10: 1, 0x11: 4, 0x12: 7}[aid]
