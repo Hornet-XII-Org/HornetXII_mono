@@ -52,6 +52,8 @@ public:
         this->declare_parameter("settle_time", 0.7);
         this->declare_parameter("tam_inv", this->defaultTamInverse);
         this->declare_parameter("max_thruster_force", 10.0);
+        // Seconds a /cmd_vel stays in effect for thrusters 1-4; 0 holds it until the next one.
+        this->declare_parameter("xy_command_hold", 0.5);
         this->dist_for_reached = this->declare_parameter("dist_for_reached", this->dist_for_reached);
         const auto tam = this->get_parameter("tam_inv").as_double_array();
         if (tam.size() != 12 || !std::all_of(tam.begin(), tam.end(), [](double v) { return std::isfinite(v); }) ||
@@ -156,6 +158,22 @@ public:
             handle_goal,
             handle_cancel,
             handle_accepted);
+        // Publish all eight thrusters together at a fixed 50 Hz. The CAN vehicle bridge
+        // faults unless every channel is fresh (< 0.25 s) and the eight arrive within 50 ms
+        // of each other; odometry and /cmd_vel alone each update only half of them.
+        publish_timer_ = this->create_wall_timer(std::chrono::milliseconds(20), [this]() {
+            const double hold = this->get_parameter("xy_command_hold").as_double();
+            if (hold > 0.0 && std::chrono::duration<double>(
+                    std::chrono::steady_clock::now()-last_command).count() > hold) {
+                for (int i = 0; i < 4; i++) { thrust_out[i] = 0.0; }
+            }
+            for (int i = 0; i < 8; i++) {
+                auto msg = std_msgs::msg::Float64();
+                msg.data = thrust_out[i];
+                this->thrusterPub[i]->publish(msg);
+            }
+        });
+
         watchdog_ = this->create_wall_timer(std::chrono::milliseconds(100), [this]() {
             const auto now = std::chrono::steady_clock::now();
             const bool direct = this->get_parameter("control_mode").as_string() == "direct";
@@ -214,7 +232,9 @@ public:
     double prev_timestamp = std::numeric_limits<double>::quiet_NaN();
     double settled_since = std::numeric_limits<double>::quiet_NaN();
     bool has_reference = false;
-    rclcpp::TimerBase::SharedPtr watchdog_;
+    rclcpp::TimerBase::SharedPtr watchdog_, publish_timer_;
+    // Latest clamped force per thruster, published together by publish_timer_.
+    std::array<double, 8> thrust_out{};
     std::chrono::steady_clock::time_point last_state{}, last_reference{}, last_command{};
 
     rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr thrusterPub[8];    
@@ -429,16 +449,15 @@ public:
         publishThrust(7, individualZEffort);
     }
 
+    // Stores the command; publish_timer_ sends all eight together.
     void publishThrust(int idx, float value) {        
-        auto msg = std_msgs::msg::Float64();
         double coefficient = this->get_parameter(fmt::format("thruster_{}_coefficient", idx+1)).as_double();
         const double limit = this->get_parameter("max_thruster_force").as_double();
         const double command = value * coefficient;
-        msg.data = std::isfinite(command) && std::isfinite(limit) && limit > 0.0 ?
+        thrust_out[idx] = std::isfinite(command) && std::isfinite(limit) && limit > 0.0 ?
             std::clamp(command, -limit, limit) : 0.0;
 
-        RCLCPP_INFO(this->get_logger(), "t%d: %.3f", idx, command);  
-        this->thrusterPub[idx]->publish(msg);
+        RCLCPP_INFO(this->get_logger(), "t%d: %.3f", idx, command);
     }
 
     double dist(const geometry_msgs::msg::Pose& a, const geometry_msgs::msg::Pose& b)
