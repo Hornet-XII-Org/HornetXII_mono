@@ -25,13 +25,15 @@ def test_ros_field_mapping_without_claiming_ros_runtime():
     assert metadata['receive_wall_ns'] == 1234567890
 
 
-def test_scalar_metadata_keeps_units_invalid_depth_raw_and_provenance():
+def test_scalar_metadata_keeps_units_invalid_pressure_raw_and_provenance():
     from hornet_can.ros_node import scalar_metadata
-    event = {'id': 0x20, 'decoded': {'depth_m': None, 't_us': 9}, 'data': 'ffff09000000',
+    event = {'id': 0x20, 'decoded': {'pressure_pa': None, 'surface_pressure_pa': 101320,
+                                     'relative_pressure_pa': None, 't_us': 9},
+             'data': 'ffff942709000000',
              'protocol_provenance': 'supplied v0.9; running firmware unverified',
              'host_wall_ns': 123, 'receive_monotonic': 4.}
     decoded = json.loads(scalar_metadata(event))
-    assert decoded['decoded']['depth_m'] is None
+    assert decoded['decoded'] == event['decoded']
     assert decoded['decoded']['t_us'] == 9 and decoded['data'] == event['data']
     assert decoded['header_time_source'] == 'host_system_receive_approximate'
     assert 'unverified' in decoded['protocol_provenance']

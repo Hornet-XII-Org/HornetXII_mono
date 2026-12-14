@@ -103,11 +103,12 @@ def test_dashboard_shows_decoded_status_expected_rates_and_scalar_units(tmp_path
     peer = can.Bus(interface='virtual', channel=cfg['channel'], ignore_config=True)
     try:
         peer.send(can.Message(arbitration_id=0x73, data=bytes.fromhex('00070100670100'), is_extended_id=False))
-        peer.send(can.Message(arbitration_id=0x20, data=bytes.fromhex('d20401000000'), is_extended_id=False))
+        peer.send(can.Message(arbitration_id=0x20, data=bytes.fromhex('692b942701000000'), is_extended_id=False))
         bridge.poll(now=1)
         output = dashboard(bridge.status(now=1))
         for label in ('expected_Hz', 'decoded', 'BOOTING', 'calibrated, waiting for r',
-                      'depth_m', '1.234', '50', 'unverified'):
+                      'pressure_pa', '111130', 'surface_pressure_pa', '101320',
+                      'relative_pressure_pa', '9810', '50', 'unverified'):
             assert label in output
         assert 'RECEIVING' in output
     finally:

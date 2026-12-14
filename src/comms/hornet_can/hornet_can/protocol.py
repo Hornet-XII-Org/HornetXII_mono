@@ -1,4 +1,4 @@
-"""Supplied software notes v0.9 receive contract, NOT verified running firmware.
+"""Software notes v0.9 plus user-confirmed depth pressure layout; firmware unverified.
 
 Pure decoding only. No bus, setup, sender, command retry, or firmware detection.
 """
@@ -6,7 +6,7 @@ import struct
 from typing import Any
 from .registry import FRAME_FLAGS
 
-PROVENANCE = 'HORNET_CAN_Software_Notes_v0.9.pdf; SHA256 8a20854f58d93ddab37282cf94a0c916ab365cba62cf9cd199c58651fd5644df; running firmware unverified'
+PROVENANCE = 'HORNET_CAN_Software_Notes_v0.9.pdf; SHA256 8a20854f58d93ddab37282cf94a0c916ab365cba62cf9cd199c58651fd5644df; SNS_DEPTH user-confirmed absolute/baseline uint16 centi-kPa + uint32 tick; running firmware unverified'
 ACO_STATUS = {0: 'NO_PING', 1: 'OK', 2: 'UNSTABLE'}
 ACO_GEOMETRY = {0: 'OK', 1: 'VERTICAL', 2: 'CHANNELS', 3: 'ALIASED_GEOMETRY',
                 4: 'PHASE_CLOSURE', 5: 'OUTSIDE_UNIT_DISK', 254: 'DETECTION_ONLY', 255: 'UNKNOWN'}
@@ -32,7 +32,7 @@ EXPECTED_HZ = {0x00: 10, 0x01: 1, 0x10: 50, 0x11: 50, 0x12: 50, 0x13: 50,
 
 # Exact classic-CAN lengths. Only ACO heartbeat permits one trailing padding byte.
 LENGTHS = {0x00: (1,), 0x01: (5,), 0x10: (8,), 0x11: (8,), 0x12: (8,),
-           0x13: (8,), 0x18: (2, 6), 0x20: (6,), 0x21: (8,), 0x22: (8,),
+           0x13: (8,), 0x18: (2, 6), 0x20: (8,), 0x21: (8,), 0x22: (8,),
            0x23: (8,), 0x24: (6,), 0x25: (6,), 0x40: (8,), 0x41: (5,),
            0x42: (6,), 0x43: (8,), 0x50: (8,), 0x51: (4,), 0x70: (4,),
            0x71: (4, 8), 0x72: (4,), 0x73: (4, 7, 8), 0x74: (1,)}
@@ -96,8 +96,13 @@ def decode(aid, data, dlc=None, **flags) -> dict[str, Any]:
             out['request_id'] = struct.unpack_from('<I', d, 2)[0]
         return out
     if aid == 0x20:
-        mm, tick = struct.unpack('<HI', d)
-        return dict(depth_m=None if mm == 65535 else round(mm * .001, 3), t_us=tick)
+        measured, baseline, tick = struct.unpack('<HHI', d)
+        # Unsigned centi-kPa (10 Pa/count); FFFF marks each unavailable field.
+        pressure = None if measured == 65535 else measured * 10
+        surface = None if baseline == 65535 else baseline * 10
+        relative = None if pressure is None or surface is None else pressure - surface
+        return dict(pressure_pa=pressure, surface_pressure_pa=surface,
+                    relative_pressure_pa=relative, t_us=tick)
     if aid in (0x21, 0x22, 0x23):
         x, y, z, seq = struct.unpack('<3hH', d)
         prefix, unit, divisor = {0x21: ('a', 'g', 8192.),
