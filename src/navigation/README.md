@@ -45,6 +45,22 @@ The navigation launch starts `PIDController` and the waypoint executor; do not
 start another controller. It never starts a second simulator. The simulator's
 general default layout is finals, so pass `mode:=qualification` explicitly.
 
+### Arena lanes (2027)
+
+In the 2027 arena (`mode:=arena`) the pool has three qualification lanes, 1
+(south, y=-10) to 3 (north, y=+10). Pick the lane on both launches: `lane:=` for
+navigation, which then uses that lane's gate from the `arena` layout, and the
+matching `start:=qualification_<lane>` for the simulator. Without `start:=`, the
+arena puts the robot in the finals starting zone, far from every gate.
+
+```bash
+ros2 launch auv_navigation qualification.launch.py autostart:=true lane:=3
+ros2 launch sauvc_world sauvc.launch.py mode:=arena robot:=hornet start:=qualification_3
+```
+
+Leaving `lane:=` empty keeps the single gate of `mode:=qualification`, which is
+the same gate as arena lane 2.
+
 To wait for an explicit start, omit `autostart:=true`, then run:
 
 ```bash
@@ -84,7 +100,8 @@ They are not validated gains for the physical vehicle.
 ## Shared gate geometry
 
 The launch reads `sauvc_world/config/field_objects.yaml`, using the qualification
-gate's model pose plus its `center` offset. It derives the clear opening from
+gate's model pose plus its `center` offset (with `lane:=N`, the gate
+`qualification_gate_0N` of the `arena` layout). It derives the clear opening from
 that model's post and top-bar boxes. This is shared simulation configuration,
 not a live object detection or a subscription to moved Gazebo props.
 

@@ -1,4 +1,9 @@
-"""Read the same qualification prop layout and geometry used by the simulator."""
+"""Read the same qualification prop layout and geometry used by the simulator.
+
+By default the gate is the single gate of the `qualification` layout. In the 2027
+arena (sauvc.launch.py mode:=arena) there are three qualification lanes; pass
+lane=1..3 to use that lane's gate from the `arena` layout instead.
+"""
 import math
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -6,11 +11,33 @@ import xml.etree.ElementTree as ET
 import yaml
 
 
-def gate_parameters(layout, model_xml):
-    gates = [item for item in layout['qualification'] if item.get('object_type') == 'gate']
+ARENA_LANES = (1, 2, 3)
+
+
+def lane_gate_id(lane):
+    """instance_id of the qualification gate of arena lane 1, 2 or 3 (south to north)."""
+    if lane not in ARENA_LANES:
+        raise ValueError(f'lane must be one of {ARENA_LANES}, got {lane!r}')
+    return f'qualification_gate_0{lane}'
+
+
+def select_gate(layout, lane=None):
+    """The gate entry to navigate through: the qualification layout's only gate, or arena lane N's."""
+    if lane is None:
+        gates = [item for item in layout['qualification'] if item.get('object_type') == 'gate']
+        if len(gates) != 1:
+            raise ValueError('Qualification requires exactly one configured gate')
+        return gates[0]
+    wanted = lane_gate_id(lane)
+    gates = [item for item in layout.get('arena', [])
+             if item.get('object_type') == 'gate' and item.get('instance_id') == wanted]
     if len(gates) != 1:
-        raise ValueError('Qualification requires exactly one configured gate')
-    gate = gates[0]
+        raise ValueError(f'Arena lane {lane} requires exactly one gate {wanted}, found {len(gates)}')
+    return gates[0]
+
+
+def gate_parameters(layout, model_xml, lane=None):
+    gate = select_gate(layout, lane)
     cx, cy, cz = gate['center']
     yaw = float(gate['yaw'])
     pose = [gate['x']+math.cos(yaw)*cx-math.sin(yaw)*cy,
@@ -39,11 +66,8 @@ def gate_parameters(layout, model_xml):
                 gate_thickness=max(ls[0], rs[0], ts[0]))
 
 
-def load_gate_parameters(layout_file, models_directory):
+def load_gate_parameters(layout_file, models_directory, lane=None):
     with Path(layout_file).open(encoding='utf-8') as stream:
         layout = yaml.safe_load(stream)
-    gates = [item for item in layout['qualification'] if item.get('object_type') == 'gate']
-    if len(gates) != 1:
-        raise ValueError('Qualification requires exactly one configured gate')
-    model = Path(models_directory)/gates[0]['model']/'model.sdf'
-    return gate_parameters(layout, model.read_text(encoding='utf-8'))
+    model = Path(models_directory)/select_gate(layout, lane)['model']/'model.sdf'
+    return gate_parameters(layout, model.read_text(encoding='utf-8'), lane)
