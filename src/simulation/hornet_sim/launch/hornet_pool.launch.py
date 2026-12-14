@@ -17,13 +17,14 @@ import hornet_description  # noqa: E402
 
 def generate_launch_description():
     world_pkg = get_package_share_directory('sauvc_world')
-    dave = get_package_share_directory('dave_demos')
     return LaunchDescription([
         AppendEnvironmentVariable('GZ_SIM_RESOURCE_PATH', os.path.join(world_pkg, 'models')),
         *hornet_description.resource_paths(),
         IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(dave, 'launch', 'dave_world.launch.py')),
-            launch_arguments={'world_name': 'dave_ocean_waves'}.items()),
+            PythonLaunchDescriptionSource(os.path.join(
+                get_package_share_directory('ros_gz_sim'), 'launch', 'gz_sim.launch.py')),
+            launch_arguments={'gz_args': '-r ' + os.path.join(
+                world_pkg, 'worlds', 'sauvc_pool.world')}.items()),
         Node(package='ros_gz_sim', executable='create', name='spawn_pool_walls',
              arguments=['-world', 'oceans_waves', '-name', 'pool_walls', '-file',
                         os.path.join(world_pkg, 'models', 'pool', 'poolWalls.sdf')],

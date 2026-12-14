@@ -50,6 +50,9 @@ Pool, cameras and bridges are identical in every mode.
 
 - `mode:=finals` (default): finals course. AUV starts in the 140 x 140 cm start
   zone on the south long wall of the deep section at (10.5, -11.8) facing +y.
+  The zone is drawn as a 140 x 140 cm frame floating at the surface (rulebook
+  v2027.4.1 section 8.2; colour and pipe size are not given, a 5 cm yellow frame
+  is assumed), also in `mode:=arena`.
   Gate 150 x 150 cm on the floor ~12 m from the start wall, orange flare 4-8 m
   from the start wall, 8 x 2 m green target mat with four drums (1 blue, 3 red)
   near the north wall, red/yellow/blue communication flares in the main arena.

@@ -1,0 +1,159 @@
+<?xml version="1.0"?>
+<!-- Water surface of the SAUVC pool: a flat 50 x 25 m quad at the waterline (z=0),
+     exactly the pool interior. Visual only; buoyancy comes from the world.
+
+     The look is the "Coast Water" fuel model (OpenRobotics, fuel.gazebosim.org) that
+     the dave_ocean_waves world used: same shaders, textures and colours, copied here
+     (Apache-2.0, see the shader headers). Only two things differ: the mesh is the
+     pool instead of a 6 km sea, and bumpScale is cut so the ripple texture keeps
+     its old size (Coast Water: 75 repeats over 6000 m = 80 m per repeat; here
+     50/80 and 25/80). Nwaves is 0, as in Coast Water, so the surface stays flat.
+     Like Coast Water it faces up only: it is not drawn when seen from below. -->
+<sdf version="1.9">
+    <model name="pool_water">
+        <static>true</static>
+        <link name="link">
+            <visual name="visual">
+                <cast_shadows>false</cast_shadows>
+                <geometry>
+                    <mesh>
+                        <uri>meshes/water.obj</uri>
+                    </mesh>
+                </geometry>
+                <plugin filename="gz-sim-shader-param-system" name="gz::sim::systems::ShaderParam">
+                    <shader language="glsl">
+                        <vertex>materials/programs/GerstnerWaves_vs_330.glsl</vertex>
+                        <fragment>materials/programs/GerstnerWaves_fs_330.glsl</fragment>
+                    </shader>
+                    <shader language="metal">
+                        <vertex>materials/programs/GerstnerWaves_vs.metal</vertex>
+                        <fragment>materials/programs/GerstnerWaves_fs.metal</fragment>
+                    </shader>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>Nwaves</name>
+                        <type>int</type>
+                        <value>0</value>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>rescale</name>
+                        <type>float</type>
+                        <value>0.125</value>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>bumpScale</name>
+                        <type>float_array</type>
+                        <value>0.625 0.3125</value>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>bumpSpeed</name>
+                        <type>float_array</type>
+                        <value>0.01 0.0</value>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>amplitude</name>
+                        <type>float_array</type>
+                        <value>0.42 0.28, 0.21</value>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>wavenumber</name>
+                        <type>float_array</type>
+                        <value>0.028 0.0896 0.0504</value>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>omega</name>
+                        <type>float_array</type>
+                        <value>0.5 1.7 1.0</value>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>dir0</name>
+                        <type>float_array</type>
+                        <value>-1.0 0.0</value>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>dir1</name>
+                        <type>float_array</type>
+                        <value>-0.7 0.7</value>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>dir2</name>
+                        <type>float_array</type>
+                        <value>0.7 0.7</value>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>steepness</name>
+                        <type>float_array</type>
+                        <value>1.0 1.5 0.8</value>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>tau</name>
+                        <type>float</type>
+                        <value>2.0</value>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>camera_position_object_space</name>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>worldviewproj_matrix</name>
+                    </param>
+                    <param>
+                        <shader>vertex</shader>
+                        <name>t</name>
+                        <value>TIME</value>
+                    </param>
+                    <param>
+                        <shader>fragment</shader>
+                        <name>hdrMultiplier</name>
+                        <type>float</type>
+                        <value>0.4</value>
+                    </param>
+                    <param>
+                        <shader>fragment</shader>
+                        <name>fresnelPower</name>
+                        <type>float</type>
+                        <value>5.0</value>
+                    </param>
+                    <param>
+                        <shader>fragment</shader>
+                        <name>shallowColor</name>
+                        <type>float_array</type>
+                        <value>0.0 0.1 0.2 1.0</value>
+                    </param>
+                    <param>
+                        <shader>fragment</shader>
+                        <name>deepColor</name>
+                        <type>float_array</type>
+                        <value>0.0 0.05 0.02 1.0</value>
+                    </param>
+                    <param>
+                        <shader>fragment</shader>
+                        <name>cubeMap</name>
+                        <type>texture_cube</type>
+                        <value>materials/textures/skybox_lowres.dds</value>
+                        <!-- arg: texture coord set index -->
+                        <arg>1</arg>
+                    </param>
+                    <param>
+                        <shader>fragment</shader>
+                        <name>bumpMap</name>
+                        <type>texture</type>
+                        <value>materials/textures/wave_normals.dds</value>
+                    </param>
+                </plugin>
+            </visual>
+        </link>
+    </model>
+</sdf>

@@ -17,12 +17,13 @@ def launch_setup(context):
     robot = LaunchConfiguration('robot').perform(context)
     pkg = get_package_share_directory("sauvc_world")
     sim_share = get_package_share_directory("auv_sims")
-    dave_share = get_package_share_directory('dave_demos')
 
+    # Pool-only world: DAVE's ocean world without its sea surface and seabed.
     world = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
-            dave_share, 'launch', 'dave_world.launch.py')),
-        launch_arguments={'world_name': 'dave_ocean_waves'}.items(),
+            get_package_share_directory('ros_gz_sim'), 'launch', 'gz_sim.launch.py')),
+        launch_arguments={'gz_args': '-r ' + os.path.join(
+            pkg, 'worlds', 'sauvc_pool.world')}.items(),
     )
 
     thruster_bridge = Node(

@@ -50,6 +50,10 @@ finals:
      object_type: red_flare, instance_id: red_flare_01, center: [0.0, 0.0, 0.4]}
   - {model: flare_blue, name: flare_blue, x: 20.0, y: 2.5, z: -2.00, yaw: 0.0,
      object_type: blue_flare, instance_id: blue_flare_01, center: [0.0, 0.0, 0.4]}
+  # starting zone: 140 x 140 cm frame floating at the surface (z=0) against the south
+  # wall (y=-12.5), around the robot's finals spawn (10.5, -11.8) in sauvc.launch.py.
+  # Not detectable.
+  - {model: starting_zone, name: starting_zone, x: 10.5, y: -11.8, z: 0.0, yaw: 0.0}
 
 qualification:
   # The only prop is one gate hanging from the surface (two orange posts ~100 cm
@@ -97,6 +101,10 @@ arena:
      object_type: red_flare, instance_id: red_flare_01, center: [0.0, 0.0, 0.4]}
   - {model: flare_blue, name: flare_blue, x: 20.0, y: 2.5, z: -2.00, yaw: 0.0,
      object_type: blue_flare, instance_id: blue_flare_01, center: [0.0, 0.0, 0.4]}
+  # starting zone: 140 x 140 cm frame floating at the surface (z=0) against the south
+  # wall (y=-12.5), around the robot's finals spawn (10.5, -11.8) in sauvc.launch.py.
+  # Not detectable.
+  - {model: starting_zone, name: starting_zone, x: 10.5, y: -11.8, z: 0.0, yaw: 0.0}
   # Qualification arenas 1-3 (south to north).
   - {model: qualification_gate, name: qualification_gate_1, x: -14.4, y: -10.0, z: -1.0, yaw: 0.0,
      object_type: gate, instance_id: qualification_gate_01, center: [0.0, 0.0, 0.5]}

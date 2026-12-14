@@ -1,0 +1,92 @@
+<?xml version="1.0"?>
+<!-- Empty world for the SAUVC pool: the systems, lights and buoyancy of DAVE's
+     dave_ocean_waves world, without its ocean props (6 km Coast Water sea surface,
+     sand heightmap 95 m down, North-East-Down axes model). The water surface is
+     kept, cut down to the pool. The launch files spawn
+     the pool walls and the course props into it.
+
+     The world keeps the name "oceans_waves": the ros_gz bridges and spawners in
+     sauvc_world, hornet_sim and auv_sims address /world/oceans_waves. -->
+<sdf version="1.9">
+  <world name="oceans_waves">
+    <scene>
+      <ambient>0.01 0.01 0.01 1.0</ambient>
+      <sky>
+        <clouds>
+          <speed>12</speed>
+        </clouds>
+      </sky>
+      <shadows>1</shadows>
+      <!-- No Gazebo ground grid: it is drawn at z=0, right on the water surface. -->
+      <grid>false</grid>
+    </scene>
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-dvl-system" name="gz::sim::systems::DopplerVelocityLogSystem"/>
+    <!-- Water below z=0, air above. -->
+    <plugin filename="gz-sim-buoyancy-system" name="gz::sim::systems::Buoyancy">
+      <graded_buoyancy>
+        <default_density>1025</default_density>
+        <density_change>
+          <above_depth>0</above_depth>
+          <density>1</density>
+        </density_change>
+      </graded_buoyancy>
+    </plugin>
+
+    <!-- Water surface, the same look as dave_ocean_waves' Coast Water but only over
+         the pool (models/pool_water). Found through GZ_SIM_RESOURCE_PATH, which the
+         launch files point at sauvc_world/models. -->
+    <include>
+      <uri>model://pool_water</uri>
+      <name>pool_water</name>
+      <pose>0 0 0 0 0 0</pose>
+    </include>
+
+    <!-- Same as dave_ocean_waves, so navsat-style sensors read the same position. -->
+    <spherical_coordinates>
+      <latitude_deg>35.074823</latitude_deg>
+      <longitude_deg>129.084798</longitude_deg>
+    </spherical_coordinates>
+
+    <!-- Lights copied from dave_ocean_waves; the pool textures are tuned to them
+         (models/pool/REFERENCES.md). -->
+    <light type="directional" name="sun1">
+      <pose>50 0 150 0 0 0</pose>
+      <diffuse>1 1 1 1</diffuse>
+      <specular>.1 .1 .1 1</specular>
+      <direction>0.3 0.3 -1</direction>
+      <cast_shadows>false</cast_shadows>
+    </light>
+    <light type="directional" name="sun_diffuse">
+      <pose>-50 0 -150 0 0 0</pose>
+      <diffuse>0.6 0.6 0.6 1</diffuse>
+      <specular>0 0 0 1</specular>
+      <direction>-0.3 -0.3 -1</direction>
+      <cast_shadows>false</cast_shadows>
+    </light>
+    <light type="directional" name="sun_diffuse_1">
+      <pose>-100 500 -20 0 0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <specular>1 1 1 1</specular>
+      <direction>-1 -1 0</direction>
+      <cast_shadows>false</cast_shadows>
+    </light>
+    <light type="directional" name="sun_diffuse_2">
+      <pose>-150 -130 50 0 0 0</pose>
+      <diffuse>0.6 0.6 0.6 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>0.5 0.5 -1</direction>
+      <cast_shadows>false</cast_shadows>
+    </light>
+
+  </world>
+</sdf>

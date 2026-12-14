@@ -29,7 +29,7 @@ def realistic(objects, **kw):
 def test_field_objects_load_both_layouts():
     finals = load_field_objects(FIELD_OBJECTS, 'finals')
     qual = load_field_objects(FIELD_OBJECTS, 'qualification')
-    assert len(finals) == 9          # 10 props, the mat is not detectable
+    assert len(finals) == 9          # 11 props; the mat and starting zone are not detectable
     assert {o.object_type for o in finals} == {
         'gate', 'orange_flare', 'yellow_flare', 'red_flare', 'blue_flare', 'red_drum', 'blue_drum'}
     assert [o.instance_id for o in qual] == ['gate_01']
@@ -72,6 +72,20 @@ def test_arena_has_surfacing_square_at_the_surface_and_not_detectable():
     assert len(square) == 1
     assert square[0]['z'] == 0.0
     assert 'object_type' not in square[0]
+
+
+def test_finals_starting_zone_floats_against_the_south_wall_around_the_spawn():
+    zone = [o for o in raw_layouts()['finals'] if o['model'] == 'starting_zone']
+    assert len(zone) == 1
+    zone = zone[0]
+    assert zone['z'] == 0.0
+    assert 'object_type' not in zone
+    # 140 x 140 cm frame, south edge on the south wall (y = -12.5).
+    assert zone['y'] - 0.7 == pytest.approx(-12.5)
+    # Same spot as the finals robot spawn in sauvc.launch.py.
+    with open(os.path.join(SAUVC_WORLD, 'launch', 'sauvc.launch.py')) as f:
+        assert '\'finals\': ("10.5", "-11.8"' in f.read()
+    assert (zone['x'], zone['y']) == (10.5, -11.8)
 
 
 def test_arena_detectable_props_have_unique_identities():
