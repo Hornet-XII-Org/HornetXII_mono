@@ -40,7 +40,14 @@ Start it with the pool sim:
 ```bash
 ros2 launch sauvc_world sauvc.launch.py robot:=hornet fake_detection:=true
 ros2 launch sauvc_world sauvc.launch.py robot:=hornet mode:=qualification fake_detection:=true
+ros2 launch sauvc_world sauvc.launch.py robot:=hornet mode:=arena fake_detection:=true
 ```
+
+`mode:=arena` is the 2027 arena with qualification and finals together: the finals
+props plus three qualification gates. The gates are all `gate`; tell them apart by
+`instance_id` (`gate_01` is the finals gate, `qualification_gate_01..03` the
+qualification ones). The Surfacing Square is in the world but is not reported, since
+the detection contract has no class for it yet.
 
 Or start it on its own next to a sim that is already running:
 

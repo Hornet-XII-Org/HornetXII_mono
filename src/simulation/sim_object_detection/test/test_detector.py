@@ -37,6 +37,64 @@ def test_field_objects_load_both_layouts():
     np.testing.assert_allclose(qual[0].position, [-14.4, 0.0, -0.5])
 
 
+SAUVC_WORLD = os.path.join(os.path.dirname(FIELD_OBJECTS), '..')
+
+
+def raw_layouts():
+    import yaml
+    with open(FIELD_OBJECTS) as f:
+        return yaml.safe_load(f)
+
+
+def test_arena_contains_the_finals_props_unchanged():
+    layouts = raw_layouts()
+    by_name = {o['name']: o for o in layouts['arena']}
+    for prop in layouts['finals']:
+        assert by_name.get(prop['name']) == prop, f"arena drifted from finals: {prop['name']}"
+
+
+def test_arena_has_three_qualification_gates_in_three_lanes():
+    layouts = raw_layouts()
+    gates = [o for o in layouts['arena'] if o['model'] == 'qualification_gate']
+    assert sorted(g['y'] for g in gates) == [-10.0, 0.0, 10.0]
+    assert {g['x'] for g in gates} == {-14.4}
+    # The middle gate is the single gate of the qualification layout.
+    middle = next(g for g in gates if g['y'] == 0.0)
+    single = layouts['qualification'][0]
+    for key in ('x', 'y', 'z', 'yaw', 'center'):
+        assert middle[key] == single[key]
+    # auv_navigation reads the qualification layout and wants exactly one gate.
+    assert len(layouts['qualification']) == 1
+
+
+def test_arena_has_surfacing_square_at_the_surface_and_not_detectable():
+    square = [o for o in raw_layouts()['arena'] if o['model'] == 'surfacing_square']
+    assert len(square) == 1
+    assert square[0]['z'] == 0.0
+    assert 'object_type' not in square[0]
+
+
+def test_arena_detectable_props_have_unique_identities():
+    arena = load_field_objects(FIELD_OBJECTS, 'arena')   # raises on duplicate instance_id
+    assert len(arena) == 12                              # 9 finals props + 3 qualification gates
+    gates = [o for o in arena if o.object_type == 'gate']
+    assert sorted(o.instance_id for o in gates) == [
+        'gate_01', 'qualification_gate_01', 'qualification_gate_02', 'qualification_gate_03']
+
+
+def test_every_layout_has_unique_entity_names_and_installed_models():
+    with open(os.path.join(SAUVC_WORLD, 'setup.py')) as f:
+        setup_py = f.read()
+    for mode, props in raw_layouts().items():
+        names = [o['name'] for o in props]
+        assert len(set(names)) == len(names), f'duplicate Gazebo entity name in {mode}'
+        for o in props:
+            sdf = os.path.join(SAUVC_WORLD, 'models', o['model'], 'model.sdf')
+            assert os.path.isfile(sdf), f"{mode}: missing {sdf}"
+            assert f"models/{o['model']}/model.sdf" in setup_py, (
+                f"{o['model']} is not installed by sauvc_world/setup.py")
+
+
 def test_center_offset_is_rotated_by_yaw():
     finals = {o.name: o for o in load_field_objects(FIELD_OBJECTS, 'finals')}
     # Gate at (8, -0.5, -2) yaw 90 deg, centre (0.02, 0, 0.75) in its own frame.

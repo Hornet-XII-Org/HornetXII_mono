@@ -20,7 +20,7 @@ def generate_launch_description():
         get_package_share_directory('sim_object_detection'), 'config', 'fake_detector.yaml')
     args = [
         DeclareLaunchArgument('mode', default_value='finals',
-                              description="Course layout: 'finals' or 'qualification'"),
+                              description="Course layout: 'finals', 'qualification' or 'arena'"),
         DeclareLaunchArgument('odom_topic', default_value='/model/hornet/odometry',
                               description='Ground-truth odometry of the robot'),
         DeclareLaunchArgument('realistic', default_value='false',

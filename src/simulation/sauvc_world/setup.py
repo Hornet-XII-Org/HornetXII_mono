@@ -36,6 +36,8 @@ setup(
         ('share/' + package_name + '/models/target_mat', ['models/target_mat/model.sdf']),
         ('share/' + package_name + '/models/qualification_gate',
             ['models/qualification_gate/model.sdf']),
+        ('share/' + package_name + '/models/surfacing_square',
+            ['models/surfacing_square/model.sdf']),
         ('share/' + package_name + '/launch', ['launch/sauvc.launch.py']),
         ('share/' + package_name + '/config', ['config/field_objects.yaml']),
         ('share/' + package_name + '/models/pool',
