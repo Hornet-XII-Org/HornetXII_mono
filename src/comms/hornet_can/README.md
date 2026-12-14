@@ -43,7 +43,7 @@ Numbering means **wire labels only**: 1/2/3 → A (0x010), 4/5/6 → B (0x011),
 operator example (`--thruster 4`, publish only to the corresponding channel-4
 topic after READY). Voltage selection and static limits are unchanged.
 
-The authoritative contract is the user-supplied `HORNET_CAN_Software_Notes_v0.9.pdf`
+The base contract is the user-supplied `HORNET_CAN_Software_Notes_v0.9.pdf`
 (10 Dec 2026), read in full. Its SHA-256 is:
 
 ```text
@@ -56,6 +56,11 @@ thruster/servo fields. That original remains untouched (SHA-256
 Do not treat its signed centinewton actuator decoder as v0.9. There is no
 format auto-detection: both versions have the same DLC. The original supplier
 files, PDF and source CSVs are not modified or executed. No PDF is redistributed.
+
+The user-confirmed SNS_DEPTH pressure revision below supersedes only the PDF's
+depth-in-millimetres layout. Other layouts, including SNS_LEAK, are unchanged;
+the newer MCU sketch alone does not establish their byte packing without its
+`Hornet_CAN.h`. The pressure revision is not claimed to come from the v0.9 PDF.
 
 This establishes a **supplied software contract, not the version flashed
 on any running board**, verified timing, calibrated axes, or powered-actuation
@@ -91,7 +96,7 @@ is **at the end**, not the beginning. Timing has **no status field**.
 | JETSON_THR_C | 0x012 | 8 | H2HBB: sequence, T7–8 PWM microseconds, ARM bit0, version=9 | 50 |
 | JETSON_THR_SERVO | 0x013 | 8 | HHHBB: sequence, reserved=0, reserved=0, servo flags, version=9 | 50 |
 | JETSON_ACO_CMD | 0x018 | 2 or 6 | BB: opcode, seq; B/reboot optionally adds I request ID | event |
-| SNS_DEPTH | 0x020 | 6 | HI: mm (FFFF invalid → null), tick_us; depth_m | 50 |
+| SNS_DEPTH | 0x020 | 8 | HHI: absolute pressure, fixed startup baseline (both uint16 centi-kPa = 10 Pa/count), tick_us; pressure_pa, surface_pressure_pa, relative_pressure_pa | 50 |
 | SNS_IMU_ACC | 0x021 | 8 | 3hH: ax/ay/az, sequence; 8192 LSB/g | 200 |
 | SNS_IMU_GYR | 0x022 | 8 | 3hH: gx/gy/gz, sequence; 65.5 LSB/(deg/s) | 200 |
 | SNS_MAG | 0x023 | 8 | 3hH: mx/my/mz, sequence; 0.25 mG/count | 50 |
@@ -116,6 +121,43 @@ port, per supplied source, **not a TF transform or localization measurement**.
 conversion to SNR or localization claims are made.
 The decoder preserves unknown state/error/status/geometry/result values as
 numbers rather than mapping them to OK or losing them.
+
+### SNS_DEPTH pressure revision (user-confirmed)
+
+ID **0x020**, standard classic CAN, exact DLC **8**, little-endian:
+
+| Bytes | Type | Meaning |
+| --- | --- | --- |
+| B0–1 | uint16 | Direct absolute pressure measurement, centi-kPa (0.01 kPa/count) |
+| B2–3 | uint16 | Fixed atmospheric baseline measured during the first five seconds at startup, same units |
+| B4–7 | uint32 | Sensor timestamp in microseconds, unchanged |
+
+Both pressure counts are multiplied by **10** to expose integer Pascals:
+`pressure_pa` (absolute), `surface_pressure_pa` (baseline), and
+`relative_pressure_pa = pressure_pa - surface_pressure_pa`. Relative pressure
+is derived, not a third wire field, and remains signed (no zero-clamping).
+The receiver uses the baseline in each sample rather than assuming standard
+atmospheric pressure or caching a baseline across MCU restarts.
+
+Receiver invalid-value policy follows the proposed pressure contract: **0xFFFF**
+means unavailable independently for each pressure. An unavailable field becomes
+JSON `null`; relative pressure is `null` if either input is unavailable. Firmware
+must emit an unavailable baseline until startup calibration finishes and mark
+invalid/out-of-range measurements unavailable rather than wrapping. This sentinel
+policy still needs confirmation against the MCU packer; no firmware capture or
+flashed-board compatibility is claimed. Zero is not treated as an invalid marker.
+
+The old six-byte millimetre packet is now a decode error, not auto-detected or
+accepted as padding. The old decoded `depth_m` field is removed. Update firmware
+and software together; unrelated CAN layouts and all TX guards are unchanged.
+Pressure data reaches the existing dashboard, status snapshots, raw JSONL records,
+and optional `/sensors/can` JSON publisher (`publish_can_scalars: true`). This
+change does **not** add a `/sensors/depth` FluidPressure publisher or modify the
+localization node to consume a per-sample atmospheric baseline; that ROS/localization
+integration is separate. MCU ticks remain unsynchronized with Jetson time.
+
+Synthetic example: `69 2b 94 27 78 56 34 12` decodes to absolute **111130 Pa**,
+baseline **101320 Pa**, relative **9810 Pa**, and tick **0x12345678**.
 
 ### Explicit length/padding policy
 

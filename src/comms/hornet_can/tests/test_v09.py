@@ -1,4 +1,4 @@
-"""Self-contained vendor-v0.9 wire fixtures; no supplier imports or hardware."""
+"""v0.9 fixtures plus user-confirmed depth pressure revision; no hardware."""
 import struct
 import pytest
 from hornet_can.core import encode_forces
@@ -13,8 +13,10 @@ SCALARS = [
     (0x13, struct.pack('<HHHBB', 7, 0, 0, 3, 9), {'seq': 7, 'servo1_trigger': True, 'hinge': 1, 'version': 9}),
     (0x18, b'g\x09', {'cmd': 'g', 'name': 'calibrate', 'seq': 9}),
     (0x18, b'B\x09\x78\x56\x34\x12', {'cmd': 'B', 'name': 'reboot', 'seq': 9, 'request_id': 0x12345678}),
-    (0x20, struct.pack('<HI', 1234, 99), {'depth_m': 1.234, 't_us': 99}),
-    (0x20, struct.pack('<HI', 65535, 99), {'depth_m': None, 't_us': 99}),
+    (0x20, struct.pack('<HHI', 11113, 10132, 99),
+     {'pressure_pa': 111130, 'surface_pressure_pa': 101320, 'relative_pressure_pa': 9810, 't_us': 99}),
+    (0x20, struct.pack('<HHI', 65535, 10132, 99),
+     {'pressure_pa': None, 'surface_pressure_pa': 101320, 'relative_pressure_pa': None, 't_us': 99}),
     (0x21, struct.pack('<3hH', 8192, -8192, 0, 17), {'ax_g': 1., 'ay_g': -1., 'az_g': 0., 'seq': 17}),
     (0x22, struct.pack('<3hH', 655, -655, 0, 17), {'gx_dps': 10., 'gy_dps': -10., 'gz_dps': 0., 'seq': 17}),
     (0x23, struct.pack('<3hH', 4, -8, 12, 17), {'mx_mG': 1., 'my_mG': -2., 'mz_mG': 3., 'seq': 17}),
@@ -67,7 +69,7 @@ def test_semantic_heartbeats(aid, lengths):
 
 
 LENGTHS = {0x00: (1,), 0x01: (5,), 0x10: (8,), 0x11: (8,), 0x12: (8,),
-           0x13: (8,), 0x18: (2, 6), 0x20: (6,), 0x21: (8,), 0x22: (8,),
+           0x13: (8,), 0x18: (2, 6), 0x20: (8,), 0x21: (8,), 0x22: (8,),
            0x23: (8,), 0x24: (6,), 0x25: (6,), 0x40: (8,), 0x41: (5,),
            0x42: (6,), 0x43: (8,), 0x50: (8,), 0x51: (4,), 0x70: (4,),
            0x71: (4, 8), 0x72: (4,), 0x73: (4, 7, 8), 0x74: (1,)}
@@ -123,7 +125,7 @@ def test_virtual_runtime_decodes_logs_and_bounds_latest_without_enabling_imu(tmp
             total += 1
         assert bridge.poll(now=1) == [] and bridge.assembler is None
         status = bridge.status(now=1)
-        assert status['latest']['ID_SNS_DEPTH']['decoded']['depth_m'] is None
+        assert status['latest']['ID_SNS_DEPTH']['decoded']['pressure_pa'] is None
         assert status['latest']['ID_POWER_VI1']['decoded']['batt1_V'] == 12.5
         assert status['latest']['ID_SNS_DEPTH']['expected_hz'] == 50
         assert status['latest']['ID_SNS_IMU_ACC']['expected_hz'] == 200
