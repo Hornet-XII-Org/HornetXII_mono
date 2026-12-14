@@ -142,6 +142,19 @@ Frames: 0x010 T1–3, 0x011 T4–6, 0x012 T7–8/ARM/version9 at 50 Hz with one 
 10 Hz. Zero newtons maps exactly to 1500 us; other values map independently using
 T200 data and the configured signs. Applied-sequence feedback is checked.
 
+For temporary thruster-only operation, append `ignore_servo_stale:=true` to the
+vehicle launch. Default is false. Only feedback error bit 0x40 becomes advisory;
+neutral servo packets are still sent at 50 Hz and never trigger either mechanism.
+All thrust freshness, TSTOP, arm/neutral-ACK, version, heartbeat, ACK progress,
+transport, scheduler and latched-stop checks remain active. This does not repair
+CAN loss and cannot clear an existing fault: restart the bridge explicitly.
+`vehicle.configuration.ignore_servo_stale` identifies the selected policy;
+`vehicle.error` is the policy-filtered control error, while `vehicle.raw_feedback`
+and the RX JSONL retain the original MCU error, including servo-stale. Do not
+interpret policy-filtered feedback as evidence of healthy servos. The supplied
+thrusters_v0.9 sketch independently gates thrusters and servo freshness; confirm
+that it matches the firmware actually deployed before using this opt-in.
+
 Stale/missing/skewed/invalid inputs, heartbeat/ACK loss, scheduler gaps, MCU reboot,
 CAN errors, sender conflicts and finite-run expiry fault to a latched stop. A
 stale channel cannot be hidden by seven fresh ones. No automatic re-arm/reconnect.

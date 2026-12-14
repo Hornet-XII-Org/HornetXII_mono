@@ -18,12 +18,14 @@ def generate_launch_description():
         DeclareLaunchArgument('enable_tx', default_value='false'),
         DeclareLaunchArgument('enable_hardware', default_value='false'),
         DeclareLaunchArgument('led_enabled', default_value='false'),
+        DeclareLaunchArgument('ignore_servo_stale', default_value='false',
+                              description='Thruster-only mode: only servo-stale bit 0x40 is advisory'),
         Node(package='hornet_can', executable='can_vehicle_bridge', output='screen',
              parameters=[LaunchConfiguration('params_file'), {
                  **{name: ParameterValue(LaunchConfiguration(name), value_type=str)
                     for name in ('interface', 'channel')},
                  **{name: ParameterValue(LaunchConfiguration(name), value_type=bool)
-                    for name in ('enable_tx', 'enable_hardware', 'led_enabled')},
+                    for name in ('enable_tx', 'enable_hardware', 'led_enabled', 'ignore_servo_stale')},
                  'use_sim_time': False,
              }]),
     ])

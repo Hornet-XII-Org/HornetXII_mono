@@ -17,6 +17,7 @@ can_vehicle_bridge:
     max_skew_s: 0.05
     initial_command_timeout_s: 1.0
     max_active_s: 60.0
+    ignore_servo_stale: false  # Explicit thruster-only opt-in; other faults remain enforced.
     led_enabled: false
     led_pixel_count: 30
     leak_threshold_kpa: 114.0

@@ -29,8 +29,11 @@ class VehicleConfig:
     max_skew_s: float = .05
     initial_command_timeout_s: float = 1.
     max_active_s: float = 60.
+    ignore_servo_stale: bool = False
 
     def __post_init__(self):
+        if type(self.ignore_servo_stale) is not bool:
+            raise ValueError('ignore_servo_stale must be a boolean')
         if not _finite(self.voltage) or self.voltage not in (10, 12, 14, 16, 18, 20):
             raise ValueError('explicit table voltage required: 10,12,14,16,18,20 V')
         for name in ('thrust_limits_n', 'thrust_signs'):
@@ -102,6 +105,12 @@ class VehicleController(BenchController):
 
     def feedback(self, data, now):
         if self._accept_time(now):
+            # Optional thruster-only policy. Raw RX is retained by the runtime;
+            # do not mask version, stop, arm, thrust or heartbeat error bits.
+            if self.config.ignore_servo_stale and isinstance(data, (bytes, bytearray, memoryview)):
+                raw = bytes(data)
+                if len(raw) == 8:
+                    data = raw[:1] + bytes([raw[1] & ~0x40]) + raw[2:]
             super().feedback(data, now)
 
     def sent(self, frames, now):

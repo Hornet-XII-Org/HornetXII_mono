@@ -26,6 +26,7 @@ def create_node(**node_kwargs):
             'max_skew_s': node.declare_parameter('max_skew_s', .05).value,
             'initial_command_timeout_s': node.declare_parameter('initial_command_timeout_s', 1.0).value,
             'max_active_s': node.declare_parameter('max_active_s', 60.0).value,
+            'ignore_servo_stale': node.declare_parameter('ignore_servo_stale', False).value,
         }
         vehicle_config = None
         if options['enable_tx']:

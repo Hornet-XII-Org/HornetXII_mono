@@ -9,11 +9,11 @@ import pytest
 pytestmark = pytest.mark.skipif(importlib.util.find_spec('rclpy') is None, reason='requires ROS 2')
 
 
-@pytest.mark.parametrize('enabled, stalled_led, queued', [
-    (False, False, False), (True, False, False), (True, True, False),
-    (True, False, True)])
+@pytest.mark.parametrize('enabled, stalled_led, queued, servo_stale', [
+    (False, False, False, False), (True, False, False, False), (True, True, False, False),
+    (True, False, True, False), (True, False, False, True)])
 def test_ros_vehicle_outputs_are_gated_and_watchdog_stops_each_channel(
-        tmp_path, enabled, stalled_led, queued):
+        tmp_path, enabled, stalled_led, queued, servo_stale):
     import can
     import rclpy
     from rclpy.context import Context
@@ -54,6 +54,7 @@ def test_ros_vehicle_outputs_are_gated_and_watchdog_stops_each_channel(
                 'enable_tx': enabled, 'protocol_confirmed': enabled,
                 'mapping_confirmed': enabled, 'thruster_voltage_v': 16.0,
                 'command_timeout_s': .2, 'max_active_s': 5.0, 'led_enabled': stalled_led,
+                'ignore_servo_stale': servo_stale,
             }.items()])
         probe = Node('vehicle_probe_' + uuid4().hex[:8], context=context)
         publishers = [probe.create_publisher(Float64, f'/hornet/thruster{i}/cmd_thrust', 1)
@@ -95,6 +96,8 @@ def test_ros_vehicle_outputs_are_gated_and_watchdog_stops_each_channel(
             if enabled and now - model['last_hb'] >= .1:
                 model['last_hb'] = now
                 error = (32 if not model['arm'] else 0) | (4 if model['stop'] else 0)
+                if servo_stale:
+                    error |= 0x40
                 feedback = struct.pack('<BBHHBB', 2 if error else 1, error, 1,
                                        model['seq'], int(model['arm'] and not model['stop']), 0)
                 peer.send(can.Message(arbitration_id=0x71, data=feedback, is_extended_id=False))
@@ -171,6 +174,11 @@ def test_ros_vehicle_outputs_are_gated_and_watchdog_stops_each_channel(
             pump()
         assert expected in captured, node.bridge.status()
         assert node.bridge.controller.state == 'RUNNING'
+        if servo_stale:
+            status = node.bridge.status()['vehicle']
+            assert status['configuration']['ignore_servo_stale'] is True
+            assert status['error'] == 0
+            assert status['raw_feedback']['decoded']['error'] == 0x40
         if stalled_led:
             assert led_entered.is_set(), 'blocked SPI scenario was not exercised'
         # Keep seven channels fresh while channel 4 expires: complete-vector watchdog.
@@ -195,3 +203,8 @@ def test_ros_vehicle_outputs_are_gated_and_watchdog_stops_each_channel(
         context.shutdown()
         if peer is not None:
             peer.shutdown()
+        if node is not None and servo_stale:
+            import json
+            records = [json.loads(line) for line in node.bridge.log.path.read_text().splitlines()]
+            assert any(record.get('id') == 0x71 and
+                       record.get('decoded', {}).get('error', 0) & 0x40 for record in records)
