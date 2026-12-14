@@ -6,6 +6,18 @@
 # which still uses 1025 (sea water): buoyant force = box volume x 1025 x g.
 world_water_density: 1000.0
 
+# Pool location: SAUVC, Singapore. Our launch sets Gazebo's world to it, so the sim
+# magnetometer sees the Singapore field (DAVE's world is Busan, 35 N: dip ~51 deg).
+world_location:
+  latitude_deg: 1.30975       # 1 18 35.1 N
+  longitude_deg: 103.77681    # 103 46 36.5 E
+  # NOAA WMMHR-2025, 2026-12-14, sea level: N 41053.2, E 169.8, Down -9346.1 nT
+  # (inclination -12.83 deg = points UP, declination +0.24 deg E, total 42104 nT).
+  # Stored in ENU like the rest of ROS/Gazebo: [east, north, up] = [E, N, -Down].
+  # Gazebo computes its own field from lat/lon with a coarser table, so the sim
+  # value may differ from this by up to ~1 deg; this is the reference for PL's EKF.
+  mag_field_enu_t: [1.698e-7, 4.10532e-5, 9.3461e-6]
+
 # Buoyancy stand-in. NOT the robot's shape: only its volume and centre matter.
 # CAD total mass = 10.79 kg (mech export of 2026-12-04, thrusters are separate links);
 # combined CoM ~ (0.001, 0.001, 0.007) in base_link (= CAD CS_base_link).
@@ -90,7 +102,8 @@ mag:
 # Datasheet RMS noise vs oversampling (OSR); rate = 1 pressure + 1 temperature conversion:
 #   OSR 8192: 0.20 mbar (~27 Hz)   OSR 4096: 0.28 mbar (~55 Hz)   OSR 2048: 0.38 mbar (~110 Hz)
 #   OSR 1024: 0.54 mbar            OSR  256: 1.57 mbar
-# Rate 50 Hz (elect). OSR assumed 4096 (quietest that fits 50 Hz) -> 0.28 mbar; confirm with elect.
+# Rate 50 Hz and OSR 4096, both confirmed by elect (2026-12-14) -> 0.28 mbar.
+# Recompute noise_std_kpa from the table above if elect changes the OSR.
 depth:
   rate_hz: 50.0
   noise_enabled: true

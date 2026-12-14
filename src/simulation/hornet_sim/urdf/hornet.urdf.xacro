@@ -172,7 +172,11 @@
   <gazebo>
     <!-- Runs the IMU and magnetometer sensors. Loaded per robot: the DAVE world loads neither. -->
     <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
-    <plugin filename="gz-sim-magnetometer-system" name="gz::sim::systems::Magnetometer"/>
+    <plugin filename="gz-sim-magnetometer-system" name="gz::sim::systems::Magnetometer">
+      <!-- Default (true) builds the field in NED but Gazebo's world is ENU, which swaps
+           north/east and flips up/down. false = ENU, matching ROS and Gazebo. -->
+      <use_earth_frame_ned>false</use_earth_frame_ned>
+    </plugin>
   </gazebo>
 
   <!-- 7. Magnetometer (MMC5983MA). Its frame is ours, not in mech's URDF.

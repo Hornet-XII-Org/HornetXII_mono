@@ -56,6 +56,25 @@ def get_camera_bridges() -> list[str]:
     ]
     return info_bridges + image_bridges
 
+def set_world_location(world='oceans_waves'):
+    """Move Gazebo's world to the pool location in hornet_params.yaml.
+    DAVE's world file says Busan; this overrides it at runtime without editing DAVE."""
+    import yaml
+    from launch.actions import ExecuteProcess
+    share = get_package_share_directory('hornet_sim')
+    with open(os.path.join(share, 'config', 'hornet_params.yaml')) as f:
+        loc = yaml.safe_load(f)['world_location']
+    call = (f"gz service -s /world/{world}/set_spherical_coordinates"
+            " --reqtype gz.msgs.SphericalCoordinates --reptype gz.msgs.Boolean --timeout 2000"
+            f" --req 'surface_model: EARTH_WGS84, latitude_deg: {loc['latitude_deg']},"
+            f" longitude_deg: {loc['longitude_deg']}'")
+    # Gazebo can take a while to load the world, so retry for up to ~2 min.
+    script = (f"for i in $(seq 60); do {call} | grep -q 'data: true'"
+              " && echo 'World location set' && exit 0; sleep 2; done;"
+              " echo 'ERROR: could not set world location'; exit 1")
+    return ExecuteProcess(cmd=['bash', '-c', script], output='screen')
+
+
 def robot_nodes(x='0', y='0', z='-1.0', yaw='0'):
     """Spawn Hornet plus its robot_state_publisher and bridges (Gazebo may already run).
     Put resource_paths() before the Gazebo world in the same launch list.
@@ -69,6 +88,7 @@ def robot_nodes(x='0', y='0', z='-1.0', yaw='0'):
     from launch_ros.actions import Node
 
     return [
+        set_world_location(),
         Node(package='robot_state_publisher', executable='robot_state_publisher',
              parameters=[{'robot_description': build(static=False), 'use_sim_time': True}],
              output='screen'),
