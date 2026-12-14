@@ -38,3 +38,8 @@ def test_ament_package_and_launch_install_contract():
     assert (ROOT/'resource'/'hornet_can').is_file()
     assert (ROOT/'setup.py').is_file() and (ROOT/'setup.cfg').is_file()
     assert (ROOT/'launch'/'bringup.launch.py').is_file()
+
+
+def test_sensor_only_entrypoint_and_launch_are_packaged():
+    assert 'can_sensor_bridge = hornet_can.sensor_ros:main' in (ROOT/'setup.py').read_text()
+    assert (ROOT/'launch'/'sensors.launch.py').is_file()

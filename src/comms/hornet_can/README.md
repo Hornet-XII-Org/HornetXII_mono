@@ -8,6 +8,17 @@ never configures pinmux, bitrate, network interfaces or root privileges. An
 active SocketCAN controller may still ACK received traffic: application RX-only
 is **not** hardware listen-only.
 
+## Typed receive-only sensor bridge
+
+For receive-only CAN-to-ROS sensor topics, see [SENSORS.md](SENSORS.md).
+`ros2 launch hornet_can sensors.launch.py` starts only `can_sensor_bridge`:
+assembled raw IMU, MagneticField in tesla, absolute FluidPressure and a separate
+same-stamp surface-reference FluidPressure. No thruster subscriptions or arm
+services are created; TX gates are forced off. The existing `can_bridge`, CLI,
+bench sender and their conservative defaults remain unchanged.
+This package has no dependency on temporary localization, mission or controller
+code. Consumer-specific wiring belongs in the corresponding integration branch.
+
 ## Provenance and scope
 
 The isolated bench accepts startup-only `--thruster N`, exact integer **1..8**,
@@ -151,10 +162,10 @@ The old six-byte millimetre packet is now a decode error, not auto-detected or
 accepted as padding. The old decoded `depth_m` field is removed. Update firmware
 and software together; unrelated CAN layouts and all TX guards are unchanged.
 Pressure data reaches the existing dashboard, status snapshots, raw JSONL records,
-and optional `/sensors/can` JSON publisher (`publish_can_scalars: true`). This
-change does **not** add a `/sensors/depth` FluidPressure publisher or modify the
-localization node to consume a per-sample atmospheric baseline; that ROS/localization
-integration is separate. MCU ticks remain unsynchronized with Jetson time.
+and optional `/sensors/can` JSON publisher (`publish_can_scalars: true`). The
+separate `can_sensor_bridge` entry point now supplies typed pressure/reference
+and magnetometer topics; see [SENSORS.md](SENSORS.md) for setup and topic
+inspection. MCU ticks remain unsynchronized with Jetson time.
 
 Synthetic example: `69 2b 94 27 78 56 34 12` decodes to absolute **111130 Pa**,
 baseline **101320 Pa**, relative **9810 Pa**, and tick **0x12345678**.

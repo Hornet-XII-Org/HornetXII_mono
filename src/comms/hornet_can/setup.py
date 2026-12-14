@@ -7,7 +7,7 @@ setup(
     package_data={'hornet_can': ['data/t200/*.csv', 'data/t200/*.json']},
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/hornet_can']),
-        ('share/hornet_can', ['package.xml', 'README.md', 'BENCH.md']),
+        ('share/hornet_can', ['package.xml', 'README.md', 'BENCH.md', 'SENSORS.md']),
         ('share/hornet_can/config', glob('config/*.yaml')),
         ('share/hornet_can/launch', glob('launch/*.launch.py')),
     ],
@@ -20,6 +20,7 @@ setup(
         'can_receive = hornet_can.cli:main',
         'can_virtual_smoke = hornet_can.virtual_smoke:main',
         'can_bridge = hornet_can.ros_node:main',
+        'can_sensor_bridge = hornet_can.sensor_ros:main',
         'can_bench = hornet_can.bench_ros:main',
     ]},
 )
