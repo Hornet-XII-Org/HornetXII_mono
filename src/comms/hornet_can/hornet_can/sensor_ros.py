@@ -71,7 +71,7 @@ def create_node(*, runtime_factory=None, configure_node=None, led_factory=None,
                     if not isinstance(frame, str) or not frame.strip():
                         raise ValueError('sensor frame IDs must be nonempty strings')
                 self.alarms = AlarmState(
-                    leak_threshold_pa=self.declare_parameter('leak_threshold_kpa', 113.0).value * 1000.0,
+                    leak_threshold_pa=self.declare_parameter('leak_threshold_kpa', 114.0).value * 1000.0,
                     battery_threshold_v=self.declare_parameter('battery_threshold_v', 14.8).value)
                 self.led_enabled = self.declare_parameter('led_enabled', False).value
                 pixel_count = self.declare_parameter('led_pixel_count', 30).value

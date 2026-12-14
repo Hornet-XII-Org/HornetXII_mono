@@ -7,12 +7,12 @@ def test_leak_flashes_red_with_strict_threshold():
     state = AlarmState()
     assert state.color(0) == (0, 0, 0)
     assert state.status(0)['leak_alarm'] is None
-    state.update(0x001, {'pressure_pa': 112990}, now=0)
+    state.update(0x001, {'pressure_pa': 113990}, now=0)
     assert state.status(0)['leak_alarm'] is True
     assert state.color(0) == (64, 0, 0)
     assert state.color(.5) == (0, 0, 0)
     assert state.color(1) == (64, 0, 0)
-    state.update(0x001, {'pressure_pa': 113000}, now=1)
+    state.update(0x001, {'pressure_pa': 114000}, now=1)
     assert state.status(1)['leak_alarm'] is False
     assert state.color(1) == (0, 0, 0)
 
@@ -127,7 +127,8 @@ def test_unrepresentable_integer_clock_is_rejected_safely():
 
 
 @pytest.mark.parametrize('raw, pressure, alarm', [
-    (0, 0, True), (11299, 112990, True), (11300, 113000, False),
+    (0, 0, True), (11300, 113000, True), (11399, 113990, True),
+    (11400, 114000, False),
     (65534, 655340, False), (65535, None, None)])
 def test_decoded_leak_only_withholds_documented_reserved_ffff(raw, pressure, alarm):
     import struct

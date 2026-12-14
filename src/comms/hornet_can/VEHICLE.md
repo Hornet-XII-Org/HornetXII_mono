@@ -24,7 +24,7 @@ Depth 0x020 retains its absolute/reference centi-kPa pair, not metres.
 
 Advisory thresholds (strictly less-than):
 
-- Leak pressure < **113 kPa**: red/off, 0.5 s per phase.
+- Leak pressure < **114 kPa**: red/off, 0.5 s per phase.
 - Either battery in POWER_VI1 (0x050) < **14.8 V**: blue/off.
 - Both: red/off/blue/off, 0.5 s per phase. No alarm is hidden by the other.
 - Unavailable/invalid/stale inputs are **unknown**, not healthy; freshness expires

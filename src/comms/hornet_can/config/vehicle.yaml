@@ -19,6 +19,6 @@ can_vehicle_bridge:
     max_active_s: 60.0
     led_enabled: false
     led_pixel_count: 30
-    leak_threshold_kpa: 113.0
+    leak_threshold_kpa: 114.0
     battery_threshold_v: 14.8
     log_directory: ~/.ros/hornet_can/vehicle

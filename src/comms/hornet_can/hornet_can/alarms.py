@@ -28,7 +28,7 @@ class AlarmState:
     replace previous readings rather than keeping an obsolete healthy value.
     """
 
-    def __init__(self, leak_threshold_pa=113000., battery_threshold_v=14.8,
+    def __init__(self, leak_threshold_pa=114000., battery_threshold_v=14.8,
                  stale_after_s=2., half_period_s=.5):
         for name, value, maximum in (
                 ('leak_threshold_pa', leak_threshold_pa, 65534 * 10),

@@ -94,7 +94,7 @@ ros2 topic echo /comms/can/status std_msgs/msg/String --once --full-length
 
 `ros2 launch hornet_can sensors.launch.py led_enabled:=true` enables the same
 30-pixel GRB SPI output as the supplied Jetson LED code, without enabling CAN TX.
-Leak pressure below 113 kPa flashes red; either battery below 14.8 V flashes blue;
+Leak pressure below 114 kPa flashes red; either battery below 14.8 V flashes blue;
 both alternate. See [VEHICLE.md](VEHICLE.md) for optional driver dependencies,
 unknown/stale telemetry semantics and the separate explicitly gated vehicle sender.
 Stop other SPI writers before enabling LEDs. Hardware output has not been tested.
