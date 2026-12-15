@@ -2,7 +2,7 @@ PIDController:
   ros__parameters:
     # set to reference or direct
     control_mode: reference
-    max_thruster_force: 10.0   
+    max_thruster_force: 16.25
     dist_for_reached: 0.1
 
     tam_inv: [-0.353553281186581,  0.361011053952608,  1.491780290598801,

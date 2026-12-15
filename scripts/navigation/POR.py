@@ -13,11 +13,11 @@ from geometry_msgs.msg import Pose, Twist
 4: surface
 """
 stage = 0
-swimForwardDuration = 4 #s
+swimForwardDuration = 2 #s
 delayBetweenStages = 1 #s
 depth = -0.5
-swimSpeedLinear = 10.0
-swimSpeedAngular = 2.0
+swimSpeedLinear = 30.0
+swimSpeedAngular = 20.0
 
 
 # Determined on script start
@@ -63,6 +63,7 @@ def main():
             if (stage == 0):
                 pose = Pose()                            
                 pose.position.z = depth
+                pose.orientation.w = 1.0
 
                 zPublisher.publish(pose)
 
@@ -79,6 +80,7 @@ def main():
                 twist.linear.x = swimSpeedLinear
 
                 twistPublisher.publish(twist)  
+                
                 if (time.perf_counter() - timer > swimForwardDuration):
                     print("doing 180")
                     twistPublisher.publish(Twist())
@@ -92,9 +94,11 @@ def main():
                 twist.angular.z = swimSpeedAngular
 
                 twistPublisher.publish(twist)
-                reverseHeading = math.atan2(math.sin(forwardHeading + math.pi), math.cos(forwardHeading + math.pi))
+                turn_angle = math.pi - math.radians(10)
+                reverseHeading = math.atan2(math.sin(forwardHeading + turn_angle), math.cos(forwardHeading + turn_angle))
                 headingError = math.atan2(math.sin(reverseHeading - yawHeading), math.cos(reverseHeading - yawHeading))
-                if (abs(headingError) < 0.1):
+                print(headingError)
+                if (headingError <= 0.1):
                     print("swimming back")       
                     twistPublisher.publish(Twist())
                     time.sleep(delayBetweenStages)
@@ -119,6 +123,7 @@ def main():
             elif (stage == 4):
                 pose = Pose()                            
                 pose.position.z = 0.0
+                pose.orientation.w = 1.0
 
                 zPublisher.publish(pose)
 

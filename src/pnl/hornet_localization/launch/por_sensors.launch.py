@@ -1,0 +1,32 @@
+"""Receive physical CAN sensors and publish depth/yaw only; no actuation."""
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('channel', default_value='can0'),
+        Node(
+            package='hornet_can',
+            executable='can_vehicle_bridge',
+            name='can_vehicle_bridge',
+            output='screen',
+            parameters=[{
+                'channel': ParameterValue(LaunchConfiguration('channel'), value_type=str),
+                'enable_tx': False,
+                'use_sim_time': False,
+            }]),
+        Node(
+            package='hornet_localization',
+            executable='bad_localization',
+            output='screen',
+            parameters=[{
+                'mag_topic': '/sensors/magnetic_field',
+                'pressure_topic': '/sensors/depth',
+                'surface_pressure_topic': '/sensors/depth/surface_pressure',
+                'use_sim_time': False,
+            }]),
+    ])
