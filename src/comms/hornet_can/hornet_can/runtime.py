@@ -189,6 +189,10 @@ class Bridge:
         self.safety.tick(time.monotonic() if now is None else now)
         return samples
 
+    def led_healthy(self, now):
+        """Advisory transport health only; alarm-data freshness is checked separately."""
+        return not self.closed and not self.io_fault
+
     def status(self, now=None):
         now = time.monotonic() if now is None else now
         latest = {}

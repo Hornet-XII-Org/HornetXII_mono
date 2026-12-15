@@ -9,6 +9,159 @@ import pytest
 pytestmark = pytest.mark.skipif(importlib.util.find_spec('rclpy') is None, reason='requires ROS 2')
 
 
+def test_service_led_heartbeat_health_fault_and_clean_shutdown(tmp_path):
+    import can
+    import rclpy
+    from rclpy.context import Context
+    from rclpy.executors import SingleThreadedExecutor
+    from rclpy.parameter import Parameter
+    from hornet_can.alarms import SpiLed
+    from hornet_can.sensor_ros import create_node
+
+    class Pixels:
+        def __init__(self):
+            self.colors = []
+            self.closed = False
+
+        def fill(self, color):
+            self.colors.append(color)
+
+        def show(self):
+            pass
+
+        def deinit(self):
+            self.closed = True
+
+    pixels = Pixels()
+    context = Context()
+    rclpy.init(context=context)
+    executor = SingleThreadedExecutor(context=context)
+    node = peer = None
+    try:
+        channel = 'led-health-' + uuid4().hex
+        node = create_node(context=context, led_factory=lambda **kw: SpiLed(pixels=pixels),
+                           parameter_overrides=[Parameter(name, value=value) for name, value in {
+                               'interface': 'virtual', 'channel': channel,
+                               'log_directory': str(tmp_path), 'led_enabled': True}.items()])
+        assert node.led.ready.wait(timeout=1.)
+        executor.add_node(node)
+        peer = can.Bus(interface='virtual', channel=channel, ignore_config=True)
+
+        def wait_color(color, *, fresh=False):
+            start = len(pixels.colors)
+            deadline = time.monotonic() + 1.4
+            next_input = 0.
+            while time.monotonic() < deadline:
+                if fresh and time.monotonic() >= next_input:
+                    for aid, data in ((0x001, struct.pack('<HI', 12000, 1)),
+                                      (0x050, struct.pack('<HhHh', 12800, 0, 12800, 0))):
+                        peer.send(can.Message(arbitration_id=aid, data=data, is_extended_id=False))
+                    next_input = time.monotonic() + .1
+                executor.spin_once(timeout_sec=.005)
+                if color in pixels.colors[start:]:
+                    return
+            pytest.fail(f'LED never showed {color}; got {pixels.colors[start:]}')
+
+        wait_color((64, 32, 0))  # Alive, but no alarm telemetry yet.
+        wait_color((0, 64, 0), fresh=True)
+        wait_color((0, 0, 0), fresh=True)
+        wait_color((0, 64, 0), fresh=True)
+        node.bridge.io_fault = True
+        # Alarm values remain fresh: the I/O fault itself must suppress green.
+        wait_color((64, 32, 0))
+        assert node.bridge.counters['tx_frames'] == 0
+        assert peer.recv(timeout=0) is None
+    finally:
+        if node is not None:
+            node.destroy_node()
+        executor.shutdown()
+        context.shutdown()
+        if peer is not None:
+            peer.shutdown()
+    assert pixels.closed and pixels.colors[-1] == (0, 0, 0)
+
+
+def test_vehicle_bridge_led_is_green_only_while_stopped_feedback_is_healthy(tmp_path):
+    import can
+    import rclpy
+    from rclpy.context import Context
+    from rclpy.executors import SingleThreadedExecutor
+    from rclpy.parameter import Parameter
+    from hornet_can.alarms import SpiLed
+    from hornet_can.vehicle_ros import create_node
+
+    class Pixels:
+        def __init__(self):
+            self.colors = []
+            self.closed = False
+
+        def fill(self, color):
+            self.colors.append(color)
+
+        def show(self):
+            pass
+
+        def deinit(self):
+            self.closed = True
+
+    pixels = Pixels()
+    context = Context()
+    rclpy.init(context=context)
+    executor = SingleThreadedExecutor(context=context)
+    node = peer = None
+    try:
+        channel = 'vehicle-led-health-' + uuid4().hex
+        node = create_node(context=context, led_factory=lambda **kw: SpiLed(pixels=pixels),
+                           parameter_overrides=[Parameter(name, value=value) for name, value in {
+                               'interface': 'virtual', 'channel': channel,
+                               'log_directory': str(tmp_path), 'enable_tx': True,
+                               'protocol_confirmed': True, 'mapping_confirmed': True,
+                               'thruster_voltage_v': 16.0, 'led_enabled': True}.items()])
+        assert node.led.ready.wait(timeout=1.)
+        executor.add_node(node)
+        peer = can.Bus(interface='virtual', channel=channel, ignore_config=True)
+        last_feedback = last_sensors = 0.
+
+        def pump(send_sensors=False):
+            nonlocal last_feedback, last_sensors
+            executor.spin_once(timeout_sec=.005)
+            while (message := peer.recv(timeout=0)) is not None:
+                if message.arbitration_id == 0x12:
+                    seq = struct.unpack_from('<H', message.data)[0]
+                    assert struct.unpack('<3HBB', message.data)[1:] == (1500, 1500, 0, 9)
+                    now = time.monotonic()
+                    if now - last_feedback >= .1:
+                        peer.send(can.Message(arbitration_id=0x71, is_extended_id=False,
+                                  data=struct.pack('<BBHHBB', 2, 36, 1, seq, 0, 0)))
+                        last_feedback = now
+            if send_sensors and time.monotonic() - last_sensors >= .1:
+                for aid, data in ((0x001, struct.pack('<HI', 12000, 1)),
+                                  (0x050, struct.pack('<HhHh', 12800, 0, 12800, 0))):
+                    peer.send(can.Message(arbitration_id=aid, data=data, is_extended_id=False))
+                last_sensors = time.monotonic()
+
+        def wait_for(predicate):
+            deadline = time.monotonic() + 2.
+            while time.monotonic() < deadline:
+                pump(send_sensors=True)
+                if predicate():
+                    return
+            pytest.fail(f'LED condition not reached; got {pixels.colors[-20:]}')
+
+        wait_for(lambda: (0, 64, 0) in pixels.colors)
+        assert node.bridge.controller.state == 'STOPPED'
+        node.bridge.stop()
+        wait_for(lambda: (64, 32, 0) in pixels.colors[pixels.colors.index((0, 64, 0)):])
+    finally:
+        if node is not None:
+            node.destroy_node()
+        executor.shutdown()
+        context.shutdown()
+        if peer is not None:
+            peer.shutdown()
+    assert pixels.closed and pixels.colors[-1] == (0, 0, 0)
+
+
 @pytest.mark.parametrize('led_fails', [False, True, 'constructor_empty', 'write_empty'])
 def test_alarm_inputs_drive_optional_led_without_can_transmission(tmp_path, led_fails):
     import can

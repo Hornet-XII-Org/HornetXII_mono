@@ -2,10 +2,36 @@
 import pytest
 
 
+def test_healthy_alarm_inputs_have_green_heartbeat():
+    from hornet_can.alarms import AlarmState
+    state = AlarmState()
+    state.update(0x001, {'pressure_pa': 120000}, 0)
+    state.update(0x050, {'batt1_V': 16, 'batt2_V': 16}, 0)
+    assert [state.color(t) for t in (0, .5, 1, 1.5)] == [
+        (0, 64, 0), (0, 0, 0), (0, 64, 0), (0, 0, 0)]
+
+
+def test_unknown_or_unhealthy_bridge_is_amber_and_alarms_keep_priority():
+    from hornet_can.alarms import AlarmState
+    state = AlarmState()
+    assert state.color(0) == (64, 32, 0)
+    assert state.color(.5) == (0, 0, 0)
+    state.update(0x001, {'pressure_pa': 120000}, 0)
+    state.update(0x050, {'batt1_V': 16, 'batt2_V': 16}, 0)
+    assert state.color(0, bridge_healthy=False) == (64, 32, 0)
+    assert state.color(.5, bridge_healthy=False) == (0, 0, 0)
+    assert state.color(3) == (64, 32, 0), 'stale alarm data is not healthy'
+    state.update(0x001, {'pressure_pa': 100000}, 3)
+    assert state.color(3, bridge_healthy=False) == (64, 0, 0)
+    state.update(0x050, {'batt1_V': 14, 'batt2_V': 16}, 3)
+    assert [state.color(t, bridge_healthy=False) for t in (4, 4.5, 5)] == [
+        (64, 0, 0), (0, 0, 0), (0, 0, 64)]
+
+
 def test_leak_flashes_red_with_strict_threshold():
     from hornet_can.alarms import AlarmState
     state = AlarmState()
-    assert state.color(0) == (0, 0, 0)
+    assert state.color(0) == (64, 32, 0)
     assert state.status(0)['leak_alarm'] is None
     state.update(0x001, {'pressure_pa': 113990}, now=0)
     assert state.status(0)['leak_alarm'] is True
@@ -14,7 +40,7 @@ def test_leak_flashes_red_with_strict_threshold():
     assert state.color(1) == (64, 0, 0)
     state.update(0x001, {'pressure_pa': 114000}, now=1)
     assert state.status(1)['leak_alarm'] is False
-    assert state.color(1) == (0, 0, 0)
+    assert state.color(1) == (64, 32, 0)
 
 
 def test_batteries_and_both_alarm_flash_sequence():
@@ -43,7 +69,7 @@ def test_unknown_invalid_and_stale_never_report_healthy():
     assert status['batt1_V'] == 16 and status['batt2_V'] == 17
     assert state.status(5.001)['leak_alarm'] is None
     assert state.status(5.001)['battery_alarm'] is None
-    assert state.color(5.001) == (0, 0, 0)
+    assert state.color(5.001) == (64, 32, 0)
     state.update(0x001, {'pressure_pa': None}, 6)
     assert state.status(6)['leak_alarm'] is None
     state.update(0x050, {'batt1_V': 16}, 6)
@@ -64,7 +90,7 @@ def test_invalid_readings_invalidate_previous_values(bad):
     state.update(0x050, {'batt1_V': bad, 'batt2_V': 16}, 1)
     assert state.status(1)['leak_alarm'] is None
     assert state.status(1)['battery_alarm'] is None
-    assert state.color(1) == (0, 0, 0)
+    assert state.color(1) == (64, 32, 0)
 
 
 @pytest.mark.parametrize('bad', [True, -1, float('nan'), float('inf'), '1'])
@@ -86,7 +112,7 @@ def test_clock_rollback_withholds_future_readings_and_rejects_old_updates():
     state = AlarmState()
     state.update(0x001, {'pressure_pa': 103020}, 10)
     assert state.status(9)['leak_alarm'] is None
-    assert state.color(9) == (0, 0, 0)
+    assert state.color(9) == (64, 32, 0)
     with pytest.raises(ValueError):
         state.update(0x001, {'pressure_pa': 120000}, 9)
     assert state.status(10)['leak_alarm'] is True

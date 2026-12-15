@@ -13,7 +13,9 @@ is **not** hardware listen-only.
 
 The leak pressure revision (0x001, uint16 centi-kPa + uint32 tick) feeds advisory
 red flashing below 114 kPa; either battery below 14.8 V feeds blue. Both alternate
-red/off/blue/off. SPI is separately opt-in and runs off the CAN executor.
+red/off/blue/off. Healthy operation flashes green; unknown data or bridge faults
+flash amber when no leak/battery alarm is active. Green does not mean armed.
+SPI is separately opt-in and runs off the CAN executor.
 `can_sensor_bridge` remains receive-only; `can_vehicle_bridge` adds eight distinct
 Float64-newton inputs, neutral ACK arming, freshness/feedback guards and CAN output,
 with TX disabled by default. No controller or mission is launched automatically.

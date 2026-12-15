@@ -156,7 +156,9 @@ def create_node(*, runtime_factory=None, configure_node=None, led_factory=None,
             if self.led is None:
                 return
             try:
-                self.led.set_color(self.alarms.color(time.monotonic()))
+                now = time.monotonic()
+                self.led.set_color(self.alarms.color(
+                    now, bridge_healthy=self.bridge.led_healthy(now)))
             except Exception as exc:
                 self.led_error = str(exc)
                 self.get_logger().error('LED write failed; CAN continues: ' + self.led_error)
@@ -169,7 +171,8 @@ def create_node(*, runtime_factory=None, configure_node=None, led_factory=None,
         def report(self):
             status = self.bridge.status()
             status['alarms'] = self.alarms.status(time.monotonic())
-            status['led'] = {'enabled': self.led_enabled, 'error': self.led_error}
+            status['led'] = {'enabled': self.led_enabled, 'error': self.led_error,
+                             'bridge_healthy': self.bridge.led_healthy(time.monotonic())}
             status['sensor_publications'] = dict(self.sensor_counts)
             self.status_pub.publish(String(data=json.dumps(status, allow_nan=False)))
 

@@ -18,6 +18,12 @@ The service does not automatically restart after exit (`Restart=no`). This avoid
 silently starting a new hardware-control session after a crash. Application faults
 remain latched; inspect/fix the cause, then deliberately restart only this service.
 
+LED status is automatic because this service enables LEDs: green/off heartbeat
+means fresh, healthy leak/power telemetry and healthy bridge feedback; amber/off
+means waiting, unavailable telemetry or a fault. Existing red leak / blue battery
+alarm flashes override these indicators. Normal shutdown attempts to turn LEDs
+off; a crash/SIGKILL may leave a static last colour. Green is not an armed indicator.
+
 Do not use the whole `bringup.sh --hardware` as an automatically restarting boot
 service. Keep powered testing deliberate and in the foreground.
 

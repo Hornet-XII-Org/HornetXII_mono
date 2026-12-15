@@ -96,7 +96,8 @@ class AlarmState:
                     pressure_pa=self._pressure,
                     batt1_V=self._batteries[0], batt2_V=self._batteries[1])
 
-    def color(self, now):
+    def color(self, now, *, bridge_healthy=True):
+        """Alarm flashes override green health or amber unknown/fault heartbeat."""
         state = self.status(now)
         leak, battery = state['leak_alarm'], state['battery_alarm']
         # Remainder before division avoids overflowing at large clock values.
@@ -108,7 +109,9 @@ class AlarmState:
             return (64, 0, 0)
         if battery:
             return (0, 0, 64)
-        return (0, 0, 0)
+        if bridge_healthy is True and leak is False and battery is False:
+            return (0, 64, 0)
+        return (64, 32, 0)
 
 
 class SpiLed:

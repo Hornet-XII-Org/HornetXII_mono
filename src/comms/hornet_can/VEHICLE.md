@@ -27,10 +27,18 @@ Advisory thresholds (strictly less-than):
 - Leak pressure < **114 kPa**: red/off, 0.5 s per phase.
 - Either battery in POWER_VI1 (0x050) < **14.8 V**: blue/off.
 - Both: red/off/blue/off, 0.5 s per phase. No alarm is hidden by the other.
-- Unavailable/invalid/stale inputs are **unknown**, not healthy; freshness expires
-  after 2 s. No green/healthy indication is implemented. A dark LED does not prove
-  a safe vehicle. Thresholds are advisory and do not automatically arm/disarm or
-  cut power. Independent hardware kill and operator checks remain mandatory.
+- Green/off heartbeat, 0.5 s per phase: valid fresh leak/power readings, neither
+  alarm active, and no bridge I/O fault. Vehicle TX additionally requires clean,
+  fresh THR feedback and progressing matched acknowledgements, with no fault/stop
+  latch. A healthy startup STOPPED bridge can be green without being armed.
+- Amber/off: running but alarm data are unknown/invalid/stale (expire after 2 s),
+  or bridge/vehicle health is not established. Red/blue alarm patterns take priority;
+  their off phases are not filled with green/amber.
+- Normal shutdown attempts to turn the LEDs off. SIGKILL, loss of communication
+  with the strip or a crashed process may leave its last colour latched: look for
+  a changing heartbeat, not a single green snapshot. Green is advisory health,
+  **not armed/ready-to-move or proof of a safe vehicle**. These indicators never
+  arm/disarm or cut power. Independent hardware kill and operator checks remain mandatory.
 
 The provided capture decodes as leak **103.02 kPa**, battery1 **0.084 V**, battery2
 **16.481 V**, so both alarms are expected. Near-zero battery voltage is not ignored;

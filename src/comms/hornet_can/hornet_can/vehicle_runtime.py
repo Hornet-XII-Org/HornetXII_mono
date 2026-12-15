@@ -197,6 +197,17 @@ class VehicleBridge(Bridge):
             return False
         return self.controller.command(channel, value, now, received_at=received_at)
 
+    def led_healthy(self, now):
+        """Read-only indicator: never renew deadlines or change actuator admission."""
+        if not super().led_healthy(now):
+            return False
+        c = self.controller
+        if c is None:
+            return True  # Receive-only mode; alarm-data freshness still required.
+        return (not c.latched and c.state != 'FAULT' and c.clean_seen and c.hb_time is not None
+                and 0 <= now-c.hb_time < .5 and c.ack_record is not None
+                and 0 <= now-c.progress_time < .3)
+
     def status(self, now=None):
         current = self.clock() if now is None else now
         result = super().status(now=current)
