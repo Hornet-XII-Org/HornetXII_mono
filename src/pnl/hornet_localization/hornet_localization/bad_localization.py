@@ -48,14 +48,14 @@ class DepthYawOdometry(Node):
             'base_frame': 'base_link',
             'surface_pressure_pa': 101325.0,
             'surface_pressure_topic': '',
-            'water_density': 1000.0,
+            'water_density': 997.0,
             'gravity': 9.80665,
             'surface_z_m': 0.0,
             'magnetic_declination_rad': 0.0,
             'world_yaw_offset_rad': 0.0,
             'z_variance_floor': 0.0004,  # (0.02 m)^2
             'yaw_variance_floor': math.radians(5.0)**2,
-            'sync_slop_sec': 0.05,
+            'sync_slop_sec': 0.1,
             'sync_queue_size': 30,
         }
         self.cfg = {
