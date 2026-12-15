@@ -28,7 +28,7 @@ class VehicleConfig:
     command_timeout_s: float = .25
     max_skew_s: float = .05
     initial_command_timeout_s: float = 1.
-    max_active_s: float = 60.
+    max_active_s: float = 0.  # Zero disables only the whole-vehicle duration cap.
     ignore_servo_stale: bool = False
 
     def __post_init__(self):
@@ -45,10 +45,12 @@ class VehicleConfig:
             raise ValueError('thrust_limits_n must be positive finite numbers')
         if any(type(v) is not int or v not in (-1, 1) for v in self.thrust_signs):
             raise ValueError('thrust_signs must be exact integers -1/+1')
-        for name in ('command_timeout_s', 'max_skew_s', 'initial_command_timeout_s', 'max_active_s'):
+        for name in ('command_timeout_s', 'max_skew_s', 'initial_command_timeout_s'):
             value = getattr(self, name)
-            if not _finite(value) or value <= 0 or (name == 'max_active_s' and value > 120):
-                raise ValueError(f'{name} must be positive finite (max_active_s <=120)')
+            if not _finite(value) or value <= 0:
+                raise ValueError(f'{name} must be positive finite')
+        if not _finite(self.max_active_s) or not 0 <= self.max_active_s <= 120:
+            raise ValueError('max_active_s must be finite in [0, 120]; zero disables the duration cap')
         T200ThrustMap(self.voltage, self.pwm_min_us, self.pwm_max_us)
 
     # Compatibility surface used only by BenchController initialization/tick.
@@ -165,7 +167,7 @@ class VehicleController(BenchController):
         if not self._accept_time(now):
             return
         # Bench's scalar freshness field is deliberately not used for vectors.
-        # Keep all shared handshake/HB/ACK/scheduler/finite-run guards unchanged;
+        # Keep shared handshake/HB/ACK/scheduler guards and any enabled duration cap;
         # vehicle per-channel freshness is enforced separately below.
         self.command_time = now
         super().check(now)

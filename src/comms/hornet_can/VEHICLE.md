@@ -104,8 +104,13 @@ Copy `config/vehicle.yaml` to an operator-owned ROS parameter file and select:
   align the controller's outputs with these bounds. Out-of-range values fault,
   not silently clip. Increasing a bound requires vehicle/electrical approval.
 - `protocol_confirmed: true` and `mapping_confirmed: true` only after verification.
-- Finite `max_active_s` (default 60, maximum 120), per-channel `command_timeout_s`
-  (default .25), `max_skew_s` (.05), first complete vector deadline (1 s after READY).
+- Optional `max_active_s`: default `0.0` disables the session duration cap for
+  teleop. A positive value up to 120 seconds retains the bounded-run stop.
+  Existing operator YAMLs with `60.0` still impose 60 seconds: change that value
+  to `0.0`, rebuild/source the updated package and restart the bridge. This does
+  not disable per-channel `command_timeout_s` (default .25), `max_skew_s` (.05),
+  first complete vector deadline (1 s after READY), or CAN feedback watchdogs.
+  The isolated `can_bench` still requires a finite pulse; zero is rejected there.
 
 Only after those checks, opt in explicitly with the vehicle launch's
 `enable_tx:=true enable_hardware:=true` and the approved `params_file:=...`.
@@ -156,7 +161,7 @@ thrusters_v0.9 sketch independently gates thrusters and servo freshness; confirm
 that it matches the firmware actually deployed before using this opt-in.
 
 Stale/missing/skewed/invalid inputs, heartbeat/ACK loss, scheduler gaps, MCU reboot,
-CAN errors, sender conflicts and finite-run expiry fault to a latched stop. A
+CAN errors, sender conflicts and expiry of an enabled duration cap fault to a latched stop. A
 stale channel cannot be hidden by seven fresh ones. No automatic re-arm/reconnect.
 Raw receive feedback remains observable even after the control state has latched;
 `first_fault` preserves the original offending RX frame. Error classes are named

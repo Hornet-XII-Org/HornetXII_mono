@@ -53,9 +53,12 @@ def test_ros_vehicle_outputs_are_gated_and_watchdog_stops_each_channel(
                 'interface': 'virtual', 'channel': channel, 'log_directory': str(tmp_path),
                 'enable_tx': enabled, 'protocol_confirmed': enabled,
                 'mapping_confirmed': enabled, 'thruster_voltage_v': 16.0,
-                'command_timeout_s': .2, 'max_active_s': 5.0, 'led_enabled': stalled_led,
+                'command_timeout_s': .2, 'max_active_s': 0.0, 'led_enabled': stalled_led,
                 'ignore_servo_stale': servo_stale,
             }.items()])
+        assert node.get_parameter('max_active_s').value == 0.0
+        if enabled:
+            assert node.bridge.controller.config.max_active_s == 0.0
         probe = Node('vehicle_probe_' + uuid4().hex[:8], context=context)
         publishers = [probe.create_publisher(Float64, f'/hornet/thruster{i}/cmd_thrust', 1)
                       for i in range(1, 9)]

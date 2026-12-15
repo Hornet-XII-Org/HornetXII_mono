@@ -13,7 +13,7 @@ def test_config_is_explicit_frozen_and_copies_vectors():
     limits[0], signs[0] = 100, -1
     assert c.thrust_limits_n == (2.,) * 8
     assert c.thrust_signs == (1,) * 8
-    assert c.max_active_s == 60.
+    assert c.max_active_s == 0.
     with pytest.raises(FrozenInstanceError):
         c.voltage = 12
 
@@ -29,6 +29,7 @@ def test_config_is_explicit_frozen_and_copies_vectors():
     {'command_timeout_s': 0}, {'max_skew_s': True},
     {'initial_command_timeout_s': float('inf')}, {'max_active_s': 120.01},
     {'max_active_s': -1}, {'max_active_s': True},
+    {'max_active_s': float('nan')}, {'max_active_s': float('inf')},
 ])
 def test_config_rejects_bad_bounds(kwargs):
     from hornet_can.vehicle_control import VehicleConfig
@@ -307,6 +308,24 @@ def test_finite_run_starts_once_and_zero_updates_cannot_extend_it(zeros):
     assert c.state == 'FAULT' and 'duration' in c.reason
     assert c.active_since == .05
     assert_safe(c, .202)
+
+
+@pytest.mark.parametrize('options', [{}, {'max_active_s': 0.0}])
+def test_unlimited_vehicle_run_exceeds_old_caps_but_commands_still_expire(options):
+    c = controller(**options)
+    ready(c)
+    update(c, [1.] * 8, .05)
+    for i in range(3, 6501):
+        t = i * .02
+        update(c, [1.] * 8, t)
+        cycle(c, t)
+        assert c.state == 'RUNNING', c.reason
+    assert c.active_since == .05
+    # Healthy ACKs cannot keep old ROS commands alive when duration is disabled.
+    for i in range(6501, 6516):
+        cycle(c, i * .02)
+    assert c.state == 'FAULT' and 'per-channel command timeout' in c.reason
+    assert_safe(c, 130.302)
 
 
 def test_steady_stream_rates_sequence_wrap_and_neutral_servo():

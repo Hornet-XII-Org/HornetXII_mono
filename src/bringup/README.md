@@ -1,5 +1,10 @@
 # Vehicle bringup
 
+For the hardware-enabled CAN/LED bridge at Jetson boot (startup STOPPED, manual
+arming only), see
+[the systemd setup](systemd/README.md). Stop that monitor before this foreground
+bringup; both own the vehicle bridge and LEDs.
+
 From the checkout root on the Jetson:
 
 ```bash
@@ -24,8 +29,12 @@ home YAML falls back to the safe tracked template. An explicitly supplied missin
 file is always an error. `--dry-run` prints the command without starting anything;
 it does not validate ROS installation, YAML contents, CAN or physical readiness.
 
-The launcher does not configure/reset CAN, change watchdogs, lift the 60-second
-default run cap, or clear a latched fault. `--ignore-servo-stale` only enables the
+The launcher does not configure/reset CAN, change watchdogs, override the vehicle
+YAML's duration policy, or clear a latched fault. For teleop without a session
+time limit, set `max_active_s: 0.0` in `$HOME/hornet_vehicle.yaml` after updating
+the bridge. This is now the template default; existing `60.0` settings still
+impose 60 seconds. Command/feedback watchdogs remain active.
+`--ignore-servo-stale` only enables the
 existing explicit thruster-only advisory policy. The controller clamp is capped
 at the smallest bridge force limit, never above its existing configured clamp.
 Controller INFO-level per-thruster chatter is suppressed; warnings/errors remain.

@@ -54,6 +54,7 @@ def test_config_requires_explicit_hardware_and_voltage():
     for kwargs in ({}, {'voltage': 16, 'interface': 'socketcan'},
                    {'voltage': 16, 'max_pwm_offset': 101},
                    {'voltage': 16, 'max_active_s': 6},
+                   {'voltage': 16, 'max_active_s': 0},
                    {'voltage': 16, 'max_n': float('nan')}):
         with pytest.raises(ValueError):
             BenchConfig(**kwargs)

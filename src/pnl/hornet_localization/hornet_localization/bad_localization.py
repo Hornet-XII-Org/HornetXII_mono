@@ -41,12 +41,12 @@ class DepthYawOdometry(Node):
     def __init__(self, **node_kwargs):
         super().__init__('depth_yaw_odom', **node_kwargs)
         defaults = {
-            'mag_topic': '/model/hornet/magnetometer',
-            'pressure_topic': '/model/hornet/depth',
+            'mag_topic': '/sensors/magnetic_field',
+            'pressure_topic': '/sensors/depth',
             'odom_topic': '/localization/odometry',
             'odom_frame': 'odom',
             'base_frame': 'base_link',
-            'surface_pressure_pa': 101325.0,
+            'surface_pressure_pa': 95980.0,
             'surface_pressure_topic': '',
             'water_density': 997.0,
             'gravity': 9.80665,

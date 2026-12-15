@@ -1,0 +1,25 @@
+[Unit]
+Description=Hornet hardware CAN bridge and LEDs (startup STOPPED; manual arm)
+Requires=hornet-can-setup.service
+After=hornet-can-setup.service
+RequiresMountsFor=/home/hornetxii/HornetXII_mono
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=hornetxii
+WorkingDirectory=/home/hornetxii/HornetXII_mono
+Environment=HOME=/home/hornetxii
+Environment=ROS_DISTRO=jazzy
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/default/hornet-bridge
+ExecStart=/usr/bin/bash /home/hornetxii/HornetXII_mono/src/bringup/systemd/start-bridge.sh
+# A failed hardware bridge requires deliberate operator recovery.
+Restart=no
+KillSignal=SIGINT
+KillMode=control-group
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

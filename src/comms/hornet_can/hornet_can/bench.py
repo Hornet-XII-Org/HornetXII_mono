@@ -213,7 +213,8 @@ class BenchController:
         elif self.state == 'RUNNING':
             if now-self.command_time >= .25:
                 self.fault('command timeout', now)
-            elif now-self.active_since >= self.config.max_active_s:
+            # Vehicle mode permits zero to disable this cap; BenchConfig requires >0.
+            elif self.config.max_active_s > 0 and now-self.active_since >= self.config.max_active_s:
                 self.fault('finite pulse duration reached', now)
 
     def tick(self, now):
