@@ -1,8 +1,0 @@
-# Deprecated filename alias for receive-v09.yaml; uses v0.9 decoder, NOT v0.8.
-# Sensor layouts unchanged. Running firmware and mounting axes unverified.
-sensor_ids: [0x21, 0x22, 0x25]
-sensor_protocol_confirmed: true
-publish_can_scalars: true
-imu_frame_id: imu_link
-enable_tx: false
-protocol_confirmed: false

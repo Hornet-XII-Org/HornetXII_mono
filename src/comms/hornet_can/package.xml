@@ -1,20 +1,27 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>hornet_can</name>
-  <version>0.1.0</version>
-  <description>Receive-first Hornet CAN bringup and isolated opt-in thruster3 bench sender.</description>
-  <maintainer email="maintainers@example.invalid">HornetXII maintainers</maintainer>
+  <version>0.2.0</version>
+  <description>Lightweight C++ SocketCAN-to-ROS 2 bridge and Python SPI LED monitor for Hornet XII.</description>
+  <maintainer email="maintainers@hornetxii.local">HornetXII maintainers</maintainer>
   <license>UNLICENSED</license>
-  <buildtool_depend>ament_python</buildtool_depend>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>ament_index_cpp</depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+
   <exec_depend>rclpy</exec_depend>
-  <exec_depend>sensor_msgs</exec_depend>
-  <exec_depend>std_msgs</exec_depend>
-  <exec_depend>std_srvs</exec_depend>
-  <exec_depend>python3-can</exec_depend>
-  <exec_depend>python3-yaml</exec_depend>
-  <exec_depend>ament_index_python</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
-  <test_depend>python3-pytest</test_depend>
-  <export><build_type>ament_python</build_type></export>
+  <exec_depend>ament_index_python</exec_depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
 </package>

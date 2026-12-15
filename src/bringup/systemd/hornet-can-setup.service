@@ -1,0 +1,10 @@
+[Unit]
+Description=Hornet Jetson CAN pinmux and interface setup (boot only)
+Before=hornet-bridge.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /usr/local/libexec/hornet-can-setup normal
+RemainAfterExit=yes
+TimeoutStartSec=30
+# No automatic restart and no ExecStop: never reset CAN on a ROS restart.
