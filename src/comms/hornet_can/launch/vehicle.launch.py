@@ -41,6 +41,6 @@ def generate_launch_description():
             name='can_led_node',
             output='screen',
             condition=IfCondition(LaunchConfiguration('led_enabled')),
-            parameters=[{'use_sim_time': False}],
+            parameters=[LaunchConfiguration('params_file'), {'use_sim_time': False}],
         ),
     ])

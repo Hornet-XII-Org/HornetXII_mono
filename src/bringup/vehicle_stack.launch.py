@@ -61,7 +61,7 @@ def build_stack(context):
             nodes.append(Node(
                 package='hornet_can', executable='can_led_node', name='can_led_node',
                 output='screen',
-                parameters=[{'use_sim_time': False}]))
+                parameters=[params_file, {'use_sim_time': False}]))
             names.append('LED monitor')
 
     localizer = Node(
