@@ -43,7 +43,7 @@ journalctl -u hornet-bridge.service -b -f
 Leave `hornet-bridge.service` running and launch only localization + `PIDController`:
 
 ```bash
-./bringup.sh --control-only
+./bringup.sh
 ```
 
 Then arm and drive from a second terminal:

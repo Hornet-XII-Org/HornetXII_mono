@@ -1,4 +1,4 @@
-"""Repository-level vehicle stack. Always starts DISARMED; never auto-arms."""
+"""Control-layer launch: bad_localization + PIDController (uses hornet-bridge.service)."""
 import math
 from pathlib import Path
 
@@ -30,39 +30,8 @@ def controller_limit(params_file):
 
 
 def build_stack(context):
-    def value(name):
-        return LaunchConfiguration(name).perform(context)
-
-    def boolean(name):
-        text = value(name).lower()
-        if text not in ('true', 'false'):
-            raise ValueError(f'{name} must be true or false')
-        return text == 'true'
-
-    params_file = str(Path(value('params_file')).expanduser().resolve())
+    params_file = str(Path(LaunchConfiguration('params_file').perform(context)).expanduser().resolve())
     limit = controller_limit(params_file)
-    include_bridge = boolean('include_bridge')
-    tx = boolean('enable_tx')
-    led = boolean('led_enabled')
-
-    nodes = []
-    names = []
-    if include_bridge:
-        nodes.append(Node(
-            package='hornet_can', executable='can_vehicle_bridge', name='can_vehicle_bridge',
-            output='screen',
-            parameters=[params_file, {
-                'channel': value('channel'),
-                'enable_tx': tx,
-                'ignore_servo_stale': boolean('ignore_servo_stale'),
-                'use_sim_time': False}]))
-        names.append('vehicle bridge')
-        if led:
-            nodes.append(Node(
-                package='hornet_can', executable='can_led_node', name='can_led_node',
-                output='screen',
-                parameters=[params_file, {'use_sim_time': False}]))
-            names.append('LED monitor')
 
     localizer = Node(
         package='hornet_localization', executable='bad_localization', output='screen',
@@ -77,28 +46,20 @@ def build_stack(context):
                     {'max_thruster_force': limit, 'use_sim_time': False}],
         arguments=['--ros-args', '--log-level', 'warn'])
 
-    nodes.extend([localizer, controller])
-    names.extend(['localizer', 'controller'])
-
+    nodes = [localizer, controller]
     handlers = [RegisterEventHandler(OnProcessExit(
         target_action=node,
-        on_exit=[EmitEvent(event=Shutdown(reason=f'{name} exited; stopping vehicle stack'))]))
-        for node, name in zip(nodes, names)]
+        on_exit=[EmitEvent(event=Shutdown(reason=f'{name} exited; stopping control stack'))]))
+        for node, name in zip(nodes, ('localizer', 'controller'))]
 
-    mode = 'control-only (using systemd hornet-bridge.service)' if not include_bridge else f'TX={tx}'
     return [*handlers, LogInfo(msg=(
-        f'Vehicle stack: {mode}; controller clamp={limit:g} N; NEVER auto-armed. '
-        'Keep teleop in a separate foreground terminal. Ctrl+C stops the stack.')),
+        f'Control stack: localizer + PIDController (clamp={limit:g} N); '
+        'expects hornet-bridge.service running. Ctrl+C stops both.')),
         *nodes]
 
 
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('params_file', default_value=str(ROOT / 'src/comms/hornet_can/config/vehicle.yaml')),
-        DeclareLaunchArgument('channel', default_value='can0'),
-        DeclareLaunchArgument('include_bridge', default_value='true'),
-        DeclareLaunchArgument('enable_tx', default_value='false'),
-        DeclareLaunchArgument('led_enabled', default_value='false'),
-        DeclareLaunchArgument('ignore_servo_stale', default_value='true'),
         OpaqueFunction(function=build_stack),
     ])
