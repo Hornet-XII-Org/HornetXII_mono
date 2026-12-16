@@ -1,33 +1,17 @@
-# Hornet XII CAN vehicle bridge configuration.
-# Copy to ~/hornet_vehicle.yaml on the Jetson and adjust thrust_signs for your hull.
 can_vehicle_bridge:
   ros__parameters:
     channel: can0
-    enable_tx: false  # Overridden by launch argument (enable_tx:=true for hardware/service)
-
-    # Static Blue Robotics T200 lookup table (10, 12, 14, 16, 18, or 20 V)
+    enable_tx: true
     thruster_voltage_v: 16.0
-    # 16.25 N per thruster; PWM 1250..1750 us covers -20 N..+26 N at 16 V so +/-16.25 N is reachable
-    thrust_limits_n: [16.25, 16.25, 16.25, 16.25, 16.25, 16.25, 16.25, 16.25]
-    thrust_signs: [-1, -1, -1, -1, 1, 1, 1, 1]
-    pwm_min_us: 1250
-    pwm_max_us: 1750
-
-    # Watchdogs & recovery (non-latching: FAULT auto-recovers to DISARMED when MCU is clean)
-    command_timeout_s: 0.5     # Stale thruster channels drop to 1500 us neutral (no crash/fault)
-    heartbeat_timeout_s: 1.0   # MCU 0x71 heartbeat loss while ARMED -> FAULT (TSTOP=1)
-    arm_timeout_s: 2.0         # Neutral arming handshake timeout -> DISARMED
-    fault_recovery_s: 0.5      # Clean MCU feedback duration before FAULT -> DISARMED (manual re-arm)
-    ignore_servo_stale: true   # Thruster-only mode: ignore THR bit 0x40 (servo frames stale)
-
-    # Sensor frame IDs
-    imu_frame_id: imu_link
-    mag_frame_id: mag_link
-    pressure_frame_id: pressure_sensor
-    mprls_frame_id: mprls_sensor
+    thrust_limits_n: [17.26, 17.26, 17.26, 17.26, 17.26, 17.26, 17.26, 17.26]
+    thrust_signs: [-1, 1, 1, -1, 1, 1, 1, 1]
+    pwm_min_us: 1300
+    pwm_max_us: 1700
+    command_timeout_s: 0.5
+    ignore_servo_stale: true
 
 can_led_node:
   ros__parameters:
     led_pixel_count: 30
-    leak_threshold_kpa: 114.0
+    leak_threshold_kpa: 111.0
     battery_threshold_v: 14.8
