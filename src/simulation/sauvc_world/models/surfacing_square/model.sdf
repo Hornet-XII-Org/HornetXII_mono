@@ -1,0 +1,80 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <!-- SAUVC Surfacing Square (new in the 2027 rulebook, section 9.5): a 200 x 200 cm
+       PVC pipe frame floating on the water surface, held in place by a line, with
+       blue markers hanging about 30 cm below it so it is visible from underwater.
+       Surfacing inside it without touching any side earns +20 after Navigation.
+       The pipe diameter is not stated in the rules; 5 cm is assumed. Visual only
+       (no collision), like the qualification gate. Origin = centre of the frame at
+       the waterline: spawn at z=0. -->
+  <model name="surfacing_square">
+    <static>true</static>
+    <link name="link">
+      <visual name="pipe_north">
+        <pose>0 0.975 0 0 0 0</pose>
+        <geometry><box><size>2.0 0.05 0.05</size></box></geometry>
+        <material>
+          <ambient>0.9 0.9 0.9 1</ambient>
+          <diffuse>0.9 0.9 0.9 1</diffuse>
+        </material>
+      </visual>
+      <visual name="pipe_south">
+        <pose>0 -0.975 0 0 0 0</pose>
+        <geometry><box><size>2.0 0.05 0.05</size></box></geometry>
+        <material>
+          <ambient>0.9 0.9 0.9 1</ambient>
+          <diffuse>0.9 0.9 0.9 1</diffuse>
+        </material>
+      </visual>
+      <visual name="pipe_east">
+        <pose>0.975 0 0 0 0 0</pose>
+        <geometry><box><size>0.05 1.9 0.05</size></box></geometry>
+        <material>
+          <ambient>0.9 0.9 0.9 1</ambient>
+          <diffuse>0.9 0.9 0.9 1</diffuse>
+        </material>
+      </visual>
+      <visual name="pipe_west">
+        <pose>-0.975 0 0 0 0 0</pose>
+        <geometry><box><size>0.05 1.9 0.05</size></box></geometry>
+        <material>
+          <ambient>0.9 0.9 0.9 1</ambient>
+          <diffuse>0.9 0.9 0.9 1</diffuse>
+        </material>
+      </visual>
+      <!-- Blue markers: one hanging from the middle of each side, 30 cm long. -->
+      <visual name="marker_north">
+        <pose>0 0.975 -0.175 0 0 0</pose>
+        <geometry><box><size>0.04 0.04 0.30</size></box></geometry>
+        <material>
+          <ambient>0.1 0.3 0.9 1</ambient>
+          <diffuse>0.1 0.3 0.9 1</diffuse>
+        </material>
+      </visual>
+      <visual name="marker_south">
+        <pose>0 -0.975 -0.175 0 0 0</pose>
+        <geometry><box><size>0.04 0.04 0.30</size></box></geometry>
+        <material>
+          <ambient>0.1 0.3 0.9 1</ambient>
+          <diffuse>0.1 0.3 0.9 1</diffuse>
+        </material>
+      </visual>
+      <visual name="marker_east">
+        <pose>0.975 0 -0.175 0 0 0</pose>
+        <geometry><box><size>0.04 0.04 0.30</size></box></geometry>
+        <material>
+          <ambient>0.1 0.3 0.9 1</ambient>
+          <diffuse>0.1 0.3 0.9 1</diffuse>
+        </material>
+      </visual>
+      <visual name="marker_west">
+        <pose>-0.975 0 -0.175 0 0 0</pose>
+        <geometry><box><size>0.04 0.04 0.30</size></box></geometry>
+        <material>
+          <ambient>0.1 0.3 0.9 1</ambient>
+          <diffuse>0.1 0.3 0.9 1</diffuse>
+        </material>
+      </visual>
+    </link>
+  </model>
+</sdf>

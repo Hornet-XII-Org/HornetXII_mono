@@ -17,12 +17,13 @@ def launch_setup(context):
     robot = LaunchConfiguration('robot').perform(context)
     pkg = get_package_share_directory("sauvc_world")
     sim_share = get_package_share_directory("auv_sims")
-    dave_share = get_package_share_directory('dave_demos')
 
+    # Pool-only world: DAVE's ocean world without its sea surface and seabed.
     world = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
-            dave_share, 'launch', 'dave_world.launch.py')),
-        launch_arguments={'world_name': 'dave_ocean_waves'}.items(),
+            get_package_share_directory('ros_gz_sim'), 'launch', 'gz_sim.launch.py')),
+        launch_arguments={'gz_args': '-r ' + os.path.join(
+            pkg, 'worlds', 'sauvc_pool.world')}.items(),
     )
 
     thruster_bridge = Node(
@@ -50,14 +51,25 @@ def launch_setup(context):
         output='screen',
     )
 
-    if mode == 'qualification':
-        # Qualification start line: 1 m wide section of the shallow short wall,
-        # AUV faces +x along the 50 m axis toward the gate.
-        robot_pose = ("-24.4", "0", "-0.65", "0")
-    else:
-        # Finals start zone (140 x 140 cm) on the south long wall of the deep
-        # section; AUV faces +y (across the swimming lanes).
-        robot_pose = ("10.5", "-11.8", "-0.65", "1.5707963")
+    # Where the robot starts. Qualification start line: 1 m wide section of the
+    # shallow short wall, AUV faces +x along the 50 m axis toward the gate. Finals
+    # start zone (140 x 140 cm) on the south long wall of the deep section; AUV
+    # faces +y (across the swimming lanes). The three qualification arenas of the
+    # `arena` layout are lanes 1 (south) to 3 (north); lane 2 is the single
+    # qualification layout's start.
+    starts = {
+        'finals': ("10.5", "-11.8", "-0.65", "1.5707963"),
+        'qualification': ("-24.4", "0", "-0.65", "0"),
+        'qualification_1': ("-24.4", "-10", "-0.65", "0"),
+        'qualification_2': ("-24.4", "0", "-0.65", "0"),
+        'qualification_3': ("-24.4", "10", "-0.65", "0"),
+    }
+    start = LaunchConfiguration('start').perform(context)
+    if not start:
+        start = 'qualification' if mode == 'qualification' else 'finals'
+    if start not in starts:
+        raise ValueError(f"start must be one of {sorted(starts)}, got '{start}'")
+    robot_pose = starts[start]
 
     spawn_robot = Node(
         package="ros_gz_sim",
@@ -153,7 +165,13 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument(
             'mode', default_value='finals',
-            description="Course layout: 'finals' or 'qualification'"),
+            description="Course layout: 'finals', 'qualification', or 'arena' "
+                        "(both at once, as in the 2027 arena)"),
+        DeclareLaunchArgument(
+            'start', default_value='',
+            description="Robot start: 'finals', 'qualification', 'qualification_1', "
+                        "'qualification_2' or 'qualification_3'. Empty = the mode's own "
+                        "start ('qualification' for mode:=qualification, else 'finals')"),
         DeclareLaunchArgument(
             'robot', default_value='bluerov2',
             description="Robot to spawn: 'bluerov2' or 'hornet'"),

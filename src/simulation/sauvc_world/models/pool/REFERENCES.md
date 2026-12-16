@@ -46,10 +46,13 @@ junctions. Wall targets have not yet been modelled.
 ## Course layouts
 
 `ros2 launch sauvc_world sauvc.launch.py mode:=<mode>` selects the layout.
-Pool, cameras and bridges are identical in both modes.
+Pool, cameras and bridges are identical in every mode.
 
 - `mode:=finals` (default): finals course. AUV starts in the 140 x 140 cm start
   zone on the south long wall of the deep section at (10.5, -11.8) facing +y.
+  The zone is drawn as a 140 x 140 cm frame floating at the surface (rulebook
+  v2027.4.1 section 8.2; colour and pipe size are not given, a 5 cm yellow frame
+  is assumed), also in `mode:=arena`.
   Gate 150 x 150 cm on the floor ~12 m from the start wall, orange flare 4-8 m
   from the start wall, 8 x 2 m green target mat with four drums (1 blue, 3 red)
   near the north wall, red/yellow/blue communication flares in the main arena.
@@ -65,6 +68,19 @@ Pool, cameras and bridges are identical in both modes.
   [official figure](https://sauvc.org/rulebook/img/qualification-gate.jpg): two
   orange 4 cm posts ~100 cm long hanging from the surface and a white 150 cm bar
   at the surface (no bottom bar). No other props.
+- `mode:=arena`: the 2027 arena, where qualification and finals share the pool
+  (rulebook v2027.4.1, figure `arena-2027`). Everything is present at once: the
+  finals props above, **three** qualification gates (one per qualification arena,
+  lanes y = -10, 0, +10 at x = -14.4) and the **Surfacing Square** (new in 2027,
+  section 9.5: a 200 x 200 cm frame floating at the surface with blue markers
+  hanging 30 cm below, +20 after Navigation) at about (-14, -5.5), at the edge of
+  the main arena beside qualification gate 1. The lane centres and the square's
+  spot are read off a diagram that is not to scale, so treat them as approximate;
+  the rules give no coordinates and do not say whether the gates stay in the water
+  during finals, or whether the square's position is fixed.
+  `start:=` picks where the robot begins (`finals`, `qualification_1`..`_3`);
+  by default it is the finals start zone. The `finals` props in `arena` are a copy
+  of the `finals` layout, and a test keeps the two in sync.
 
 The SAUVC 2026 rulebook (Sanya) describes a different venue (25 x 16 m indoor
 pool, finals gate ~16 m from the start); it is not modelled here.

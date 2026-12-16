@@ -14,8 +14,12 @@ from auv_navigation.scenario import load_gate_parameters
 def launch_setup(context):
     sim_time = {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}
     course = get_package_share_directory('sauvc_world')
+    lane = LaunchConfiguration('lane').perform(context).strip()
+    if lane and lane not in ('1', '2', '3'):
+        raise ValueError(f"lane must be 1, 2, 3 or empty, got '{lane}'")
     geometry = load_gate_parameters(LaunchConfiguration('field_objects_file').perform(context),
-                                    os.path.join(course, 'models'))
+                                    os.path.join(course, 'models'),
+                                    int(lane) if lane else None)
     return [
         Node(package='auv_controls', executable='PIDController', output='screen',
              condition=IfCondition(LaunchConfiguration('start_controller')),
@@ -40,5 +44,10 @@ def generate_launch_description():
         DeclareLaunchArgument('config', default_value=config),
         DeclareLaunchArgument('state_topic', default_value='/model/hornet/odometry'),
         DeclareLaunchArgument('field_objects_file', default_value=course),
+        # Empty: the single gate of mode:=qualification. 1-3: that lane's gate in
+        # mode:=arena; start the sim with the matching start:=qualification_<lane>.
+        DeclareLaunchArgument('lane', default_value='',
+                              description="Arena qualification lane 1-3, or empty for "
+                                          "mode:=qualification's single gate"),
         OpaqueFunction(function=launch_setup),
     ])

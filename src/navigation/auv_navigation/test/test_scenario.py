@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from auv_navigation.mission import Gate, Pose, qualification
-from auv_navigation.scenario import gate_parameters, load_gate_parameters
+from auv_navigation.scenario import gate_parameters, lane_gate_id, load_gate_parameters
 
 
 COURSE = Path(__file__).resolve().parents[3]/'simulation/sauvc_world'
@@ -50,3 +50,38 @@ def test_inconsistent_center_is_rejected_instead_of_using_wrong_clearance():
     layout['qualification'][0]['center'][2] = 0.7
     with pytest.raises(ValueError, match='vertical opening center'):
         gate_parameters(layout, (COURSE/'models/qualification_gate/model.sdf').read_text())
+
+
+@pytest.mark.parametrize('lane, y', [(1, -10.0), (2, 0.0), (3, 10.0)])
+def test_arena_lane_selects_that_lanes_gate(lane, y):
+    params = load_gate_parameters(COURSE/'config/field_objects.yaml', COURSE/'models', lane)
+    assert params['gate_pose'] == pytest.approx([-14.4, y, -0.5, 0.0])
+    assert params['gate_width'] == pytest.approx(1.42)
+    assert params['gate_height'] == pytest.approx(1.0)
+
+
+def test_arena_lane_starts_match_the_simulator():
+    # sauvc.launch.py start:=qualification_<lane> puts the robot 10 m before that gate.
+    launch = (COURSE/'launch/sauvc.launch.py').read_text()
+    for lane, y in ((1, '-10'), (2, '0'), (3, '10')):
+        assert f"'qualification_{lane}': (\"-24.4\", \"{y}\"" in launch
+        params = load_gate_parameters(COURSE/'config/field_objects.yaml', COURSE/'models', lane)
+        gate = Gate(Pose(*params['gate_pose']), width=params['gate_width'],
+                    height=params['gate_height'], thickness=params['gate_thickness'],
+                    vehicle_length=0.75, vehicle_width=0.6, vehicle_height=0.5)
+        route = qualification(Pose(-24.4, float(y), -0.1, 0.0), gate)
+        assert all(not gate.clearance_error(w.pose) for w in route)
+        assert all(w.pose.y == pytest.approx(float(y)) for w in route)
+
+
+@pytest.mark.parametrize('lane', [0, 4, '1'])
+def test_unknown_lane_is_rejected(lane):
+    with pytest.raises(ValueError, match='lane must be'):
+        lane_gate_id(lane)
+
+
+def test_missing_arena_lane_gate_is_rejected():
+    layout = yaml.safe_load((COURSE/'config/field_objects.yaml').read_text())
+    layout['arena'] = [o for o in layout['arena'] if o.get('instance_id') != 'qualification_gate_03']
+    with pytest.raises(ValueError, match='Arena lane 3'):
+        gate_parameters(layout, (COURSE/'models/qualification_gate/model.sdf').read_text(), 3)

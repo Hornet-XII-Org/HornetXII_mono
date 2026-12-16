@@ -70,7 +70,7 @@ class FieldObject:
 
 
 def load_field_objects(path, mode):
-    """Detectable props for one course layout ('finals' or 'qualification').
+    """Detectable props for one course layout ('finals', 'qualification' or 'arena').
 
     Props without an object_type (e.g. the target mat) are skipped.
     """
