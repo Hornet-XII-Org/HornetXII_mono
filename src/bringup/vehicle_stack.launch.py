@@ -42,6 +42,8 @@ def build_stack(context):
             'surface_pressure_topic': '/sensors/depth/surface_pressure',
             'use_imu': ParameterValue(LaunchConfiguration('use_imu'), value_type=bool),
             'use_mag_yaw': ParameterValue(LaunchConfiguration('use_mag_yaw'), value_type=bool),
+            # IMU board is upside down: chip faces down, its Y points forward, X left.
+            'imu_axes': 'y,x,-z',
             'use_sim_time': False}])
     controller = Node(
         package='auv_controls', executable='PIDController', output='screen',
