@@ -6,7 +6,8 @@ import rclpy
 from sensor_msgs.msg import FluidPressure, Imu, MagneticField
 
 from hornet_localization.bad_localization import (
-    DepthYawOdometry, AttitudeFilter, accel_tilt, magnetic_yaw, tilt_compensate)
+    AttitudeFilter, DepthYawOdometry, accel_tilt, magnetic_yaw, parse_axes, remap,
+    tilt_compensate)
 
 G = 9.80665
 # ENU Earth field pointing north and down (tesla), like the northern hemisphere.
@@ -294,13 +295,14 @@ def test_gyro_bias_leaves_small_bounded_yaw_error():
     assert att.yaw == pytest.approx(bias * 2.0, rel=0.05)
 
 
-def test_imu_gap_drops_fused_yaw():
+def test_imu_gap_keeps_yaw_and_counts_the_gap():
     att = make_attitude()
     att.update(0.0, gravity(0.0, 0.0), (0, 0, 0))
     att.correct_yaw(0.0, 1.0)
     att.update(1.0, gravity(0.0, 0.0), (0, 0, 0))  # 1 s gap > max_gap_sec
-    assert att.yaw is None
-    assert att.correct_yaw(1.0, -0.5) == pytest.approx(-0.5)
+    assert att.yaw == pytest.approx(1.0)
+    assert att.gaps == 1
+    assert att.roll == pytest.approx(0.0, abs=1e-12)
 
 
 def test_out_of_order_heading_is_ignored():
@@ -362,11 +364,208 @@ def test_disabling_gyro_yaw_publishes_raw_magnetic_heading(fused_node):
     assert errors == pytest.approx(raw_errors, abs=1e-9)
 
 
-def test_stale_imu_falls_back_to_mag_and_restarts_fused_yaw(fused_node):
+# --- Smooth fallback, gyro-only yaw, gyro bias, tilt check, axis maps ---
+
+def test_blend_off_holds_yaw_then_resumes_without_a_jump():
+    att = make_attitude()
+    att.correct_yaw(0.0, 0.0)
+    for i in range(1, 501):  # 10 s of a very different heading, ignored
+        assert att.correct_yaw(i * 0.02, 1.0, blend=False) == 0.0
+    # Blending resumes with a 20 ms step, not a 10 s one.
+    assert att.correct_yaw(10.02, 1.0) == pytest.approx(
+        1.0 * 0.02 / 2.02, rel=1e-6)
+
+
+def make_biased(bias_sec=2.0):
+    return AttitudeFilter(1.0, G, 0.2, 2.0, gyro_bias_sec=bias_sec)
+
+
+def test_gyro_bias_is_measured_while_still_and_removes_drift():
+    bias = (0.001, -0.002, 0.004)
+    att = make_biased()
+    att.update(0.0, gravity(0.0, 0.0), bias)
+    att.correct_yaw(0.0, 0.0)
+    t = 0.0
+    while not att.bias_ready:
+        t += 0.005
+        att.update(t, gravity(0.0, 0.0), bias)
+    assert t == pytest.approx(2.0, abs=0.02)
+    assert att.gyro_bias == pytest.approx(bias, abs=1e-12)
+    yaw_after_bias = att.yaw
+    for i in range(1, 4001):  # 20 s still: no further drift
+        att.update(t + i * 0.005, gravity(0.0, 0.0), bias)
+    assert att.yaw == pytest.approx(yaw_after_bias, abs=1e-9)
+
+
+def test_gyro_bias_window_restarts_after_motion():
+    att = make_biased()
+    att.update(0.0, gravity(0.0, 0.0), (0, 0, 0))
+    for i in range(1, 301):  # 1.5 s still, then a turn
+        att.update(i * 0.005, gravity(0.0, 0.0), (0, 0, 0.001))
+    att.update(1.505, gravity(0.0, 0.0), (0, 0, 0.5))
+    for i in range(1, 380):  # 1.9 s still again: not enough yet
+        att.update(1.505 + i * 0.005, gravity(0.0, 0.0), (0, 0, 0.002))
+    assert not att.bias_ready
+    for i in range(380, 420):
+        att.update(1.505 + i * 0.005, gravity(0.0, 0.0), (0, 0, 0.002))
+    assert att.bias_ready
+    assert att.gyro_bias[2] == pytest.approx(0.002)
+
+
+def test_implausible_gyro_bias_is_rejected():
+    att = make_biased()
+    att.update(0.0, gravity(0.0, 0.0), (0, 0, 0.04))
+    for i in range(1, 500):
+        att.update(i * 0.005, gravity(0.0, 0.0), (0, 0, 0.04))
+    assert att.bias_ready
+    assert att.gyro_bias == (0.0, 0.0, 0.0)
+    assert att.bias_rejected[2] == pytest.approx(0.04)
+
+
+def test_gyro_bias_estimation_is_off_by_default_in_the_filter():
+    assert make_attitude().bias_ready
+
+
+@pytest.mark.parametrize('spec,expected', [
+    ('x,y,z', (1.0, 2.0, 3.0)),
+    ('x,-y,-z', (1.0, -2.0, -3.0)),   # upside down (180 deg about x)
+    ('-y,x,z', (-2.0, 1.0, 3.0)),     # rotated 90 deg about z
+    (' X , -Y , -Z ', (1.0, -2.0, -3.0)),
+])
+def test_axis_maps(spec, expected):
+    assert remap(parse_axes(spec), (1.0, 2.0, 3.0)) == expected
+
+
+@pytest.mark.parametrize('spec', ['x,y', 'x,x,z', 'x,y,-z', 'q,y,z', '-x,y,z'])
+def test_invalid_or_mirrored_axis_maps_are_rejected(spec):
+    with pytest.raises(ValueError):
+        parse_axes(spec)
+
+
+def test_bad_axis_parameter_stops_the_node(make_node):
+    with pytest.raises(ValueError):
+        make_node(use_imu='true', imu_axes='x,y,-z')
+
+
+def test_no_yaw_source_is_rejected(make_node):
+    with pytest.raises(ValueError):
+        make_node(use_imu='true', use_gyro_yaw='false', use_mag_yaw='false')
+
+
+def test_mag_axes_are_remapped(make_node):
+    node, messages = make_node(mag_axes='-y,x,z')
+    mag, pressure = sensors(12.0, 0.7, 0.0, 0.0)
+    b = mag.magnetic_field
+    # base_x = -sensor_y, base_y = sensor_x  =>  sensor = (base_y, -base_x).
+    b.x, b.y = b.y, -b.x
+    node.sensor_callback(mag, pressure)
+    assert published_yaw(messages[0]) == pytest.approx(0.7)
+
+
+def upside_down(vector):
+    """A base_link vector as an IMU rolled 180 deg about x reads it."""
+    return (vector[0], -vector[1], -vector[2])
+
+
+def turn_with_imu(node, rate, imu_frame=lambda v: v, seconds=3.0,
+                  mag_offset=0.0):
+    """Rotate at `rate` rad/s; return (true_yaw, published_yaw) per output."""
+    out = []
+    for i in range(int(seconds * 200) + 1):
+        t = 100.0 + i * 0.005
+        node.imu_callback(imu_msg(t, imu_frame(gravity(0.0, 0.0)),
+                                  imu_frame((0.0, 0.0, rate))))
+        if i % 4 == 0:
+            true_yaw = math.atan2(math.sin(rate * (t - 100.0)),
+                                  math.cos(rate * (t - 100.0)))
+            node.sensor_callback(*sensors(t, true_yaw + mag_offset, 0.0, 0.0))
+            out.append((true_yaw, published_yaw(node._last)))
+    return out
+
+
+def test_upside_down_imu_works_with_axis_map(fused_node):
+    node, _ = fused_node(imu_axes='x,-y,-z')
+    out = turn_with_imu(node, 0.8, upside_down)
+    assert max(angle_error(p, t) for t, p in out) < 1e-3
+
+
+def test_upside_down_imu_without_axis_map_is_not_trusted(fused_node):
     node, _ = fused_node()
-    node.imu_callback(imu_msg(10.0, gravity(0.0, 0.0)))
-    node.sensor_callback(*sensors(10.0, 0.0, 0.0, 0.0))
-    assert node.tilt.yaw == pytest.approx(0.0, abs=1e-9)
-    node.sensor_callback(*sensors(11.0, 1.0, 0.0, 0.0))  # IMU 1 s old
-    assert published_yaw(node._last) == pytest.approx(1.0)
-    assert node.tilt.yaw is None
+    out = turn_with_imu(node, 0.8, upside_down, seconds=1.0)
+    assert node.imu_state(node._last.header.stamp)[0] == 'untrusted'
+    assert node.tilt.yaw is None  # its gyro never drives yaw
+    # Raw magnetic heading (level), so yaw is still right while level.
+    assert max(angle_error(p, t) for t, p in out[1:]) < 1e-6
+
+
+def test_gyro_only_ignores_a_magnetic_disturbance(fused_node):
+    node, _ = fused_node(use_mag_yaw='false')
+    for i in range(0, 601):  # 3 s still at yaw 0.5; bias measured
+        t = 10.0 + i * 0.005
+        node.imu_callback(imu_msg(t, gravity(0.0, 0.0)))
+        if i % 4 == 0:
+            node.sensor_callback(*sensors(t, 0.5, 0.0, 0.0))
+    assert node.tilt.bias_ready
+    for i in range(601, 1601):  # 5 s with thrusters bending the field 30 deg
+        t = 10.0 + i * 0.005
+        node.imu_callback(imu_msg(t, gravity(0.0, 0.0)))
+        if i % 4 == 0:
+            node.sensor_callback(*sensors(t, 0.5 + math.radians(30), 0.0, 0.0))
+    assert published_yaw(node._last) == pytest.approx(0.5, abs=1e-9)
+
+
+def test_gyro_corrected_by_mag_follows_the_same_disturbance(fused_node):
+    """The contrast: with use_mag_yaw the offset leaks in within seconds."""
+    node, _ = fused_node()
+    for i in range(0, 1601):
+        t = 10.0 + i * 0.005
+        node.imu_callback(imu_msg(t, gravity(0.0, 0.0)))
+        if i % 4 == 0:
+            offset = math.radians(30) if i > 600 else 0.0
+            node.sensor_callback(*sensors(t, 0.5 + offset, 0.0, 0.0))
+    assert published_yaw(node._last) > 0.5 + math.radians(25)
+
+
+def test_gyro_only_follows_a_turn_despite_a_bad_magnetometer(fused_node):
+    node, _ = fused_node(use_mag_yaw='false')
+    out = turn_with_imu(node, 0.8, mag_offset=math.radians(40))
+    # Starts at the (40 deg off) magnetic heading, then turns exactly.
+    first_error = out[0][1] - out[0][0]
+    assert first_error == pytest.approx(math.radians(40), abs=1e-6)
+    assert max(angle_error(p - first_error, t) for t, p in out) < 1e-3
+
+
+@pytest.mark.parametrize('use_mag_yaw', ['true', 'false'])
+def test_stale_imu_never_jumps_or_freezes_yaw(fused_node, use_mag_yaw):
+    node, _ = fused_node(use_mag_yaw=use_mag_yaw)
+    published = []
+    for i in range(0, 401):  # 2 s with the IMU, heading 0
+        t = 10.0 + i * 0.005
+        node.imu_callback(imu_msg(t, gravity(0.0, 0.0)))
+        if i % 4 == 0:
+            node.sensor_callback(*sensors(t, 0.0, 0.0, 0.0))
+            published.append(published_yaw(node._last))
+    for i in range(401, 1401):  # 5 s IMU outage; magnetometer says 1 rad
+        t = 10.0 + i * 0.005
+        if i % 4 == 0:
+            node.sensor_callback(*sensors(t, 1.0, 0.0, 0.0))
+            published.append(published_yaw(node._last))
+    assert node.imu_state(node._last.header.stamp)[0] == 'stale'
+    assert 0.8 < published[-1] < 1.0  # followed the magnetometer, slowly
+    for i in range(1401, 1801):  # IMU back
+        t = 10.0 + i * 0.005
+        node.imu_callback(imu_msg(t, gravity(0.0, 0.0)))
+        if i % 4 == 0:
+            node.sensor_callback(*sensors(t, 1.0, 0.0, 0.0))
+            published.append(published_yaw(node._last))
+    steps = [abs(b - a) for a, b in zip(published, published[1:])]
+    assert max(steps) < 0.02  # no jump at either switch
+
+
+def test_gyro_bias_is_logged_once_measured(fused_node):
+    node, _ = fused_node(use_mag_yaw='false')
+    for i in range(0, 500):
+        node.imu_callback(imu_msg(10.0 + i * 0.005, gravity(0.0, 0.0),
+                                  (0.0, 0.0, 0.003)))
+    assert node.tilt.bias_ready and node._bias_logged
+    assert node.tilt.gyro_bias[2] == pytest.approx(0.003)

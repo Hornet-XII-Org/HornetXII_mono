@@ -41,6 +41,7 @@ def build_stack(context):
             'pressure_topic': '/sensors/depth',
             'surface_pressure_topic': '/sensors/depth/surface_pressure',
             'use_imu': ParameterValue(LaunchConfiguration('use_imu'), value_type=bool),
+            'use_mag_yaw': ParameterValue(LaunchConfiguration('use_mag_yaw'), value_type=bool),
             'use_sim_time': False}])
     controller = Node(
         package='auv_controls', executable='PIDController', output='screen',
@@ -65,5 +66,7 @@ def generate_launch_description():
         DeclareLaunchArgument('params_file', default_value=str(ROOT / 'src/comms/hornet_can/config/vehicle.yaml')),
         DeclareLaunchArgument('use_imu', default_value='true',
                               description='Fuse /sensors/imu into localizer yaw (false = magnetometer only)'),
+        DeclareLaunchArgument('use_mag_yaw', default_value='false',
+                              description='Let the magnetometer correct IMU yaw (false = gyro only; it is disturbed by the thrusters)'),
         OpaqueFunction(function=build_stack),
     ])

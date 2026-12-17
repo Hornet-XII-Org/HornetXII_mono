@@ -1,19 +1,31 @@
 #!/usr/bin/env python3
 """Publish partial ENU odometry from pressure and a calibrated magnetometer.
 
-Test version: ignore input frame IDs and use the readings directly.
-Assume magnetic and IMU axes forward/left/up, and pressure at the body origin.
-Only z and yaw are measured. Configure parameters at startup.
+Test version: ignore input frame IDs. Sensor axes are remapped to base_link
+forward/left/up with imu_axes and mag_axes (default: already aligned).
+Pressure is assumed at the body origin. Only z and yaw are measured.
+Configure parameters at startup.
 
 Without the IMU (use_imu: false, the default) the AUV is assumed level and yaw
 is the raw magnetic heading. With use_imu: true, a complementary filter
 estimates roll/pitch from the raw IMU and the magnetic field is
-tilt-compensated before the heading is taken. With use_gyro_yaw (default true)
-the gyro yaw rate is also integrated and the magnetic heading only corrects it
-slowly, with time constant imu_yaw_time_constant_sec, so yaw is smooth and
-follows fast turns. Roll and pitch are only used internally; they are not
-published. If the IMU is silent or stale, the node falls back to the raw
-magnetic heading and restarts the fused yaw from it when the IMU returns.
+tilt-compensated. Yaw then depends on use_gyro_yaw and use_mag_yaw:
+
+  gyro + mag (both true, default): the gyro yaw rate is integrated and the
+      magnetic heading pulls it back with time constant
+      imu_yaw_time_constant_sec.
+  gyro only (use_mag_yaw: false): yaw is the integrated gyro, relative to
+      the first magnetic heading; the magnetometer never corrects it, so
+      thruster interference cannot get in, but gyro bias drifts unbounded.
+      The gyro bias is measured during the first imu_gyro_bias_sec of
+      stillness and subtracted.
+  mag only (use_gyro_yaw: false): tilt-compensated magnetic heading.
+
+If the IMU goes stale, yaw is kept and slowly follows the (level) magnetic
+heading until the IMU returns, so there is no jump either way. An IMU reading
+more than imu_max_tilt_rad of tilt is treated as mounted wrong: it is not
+trusted and yaw is the raw magnetic heading, with an error logged.
+Roll and pitch are only used internally; they are not published.
 """
 
 import math
@@ -31,6 +43,47 @@ UNOBSERVED_VARIANCE = 1.0e6
 # Skip the accelerometer correction while |a| differs from gravity by more than
 # this fraction: the AUV is accelerating, so a is no longer just gravity.
 ACCEL_GATE_FRACTION = 0.1
+# Gyro bias estimation: the IMU counts as still while every gyro axis is below
+# this rate and |a| is within this fraction of gravity. A measured bias above
+# MAX_GYRO_BIAS_RADPS is rejected as motion rather than bias.
+STILL_GYRO_RADPS = 0.05
+STILL_ACCEL_FRACTION = 0.03
+MAX_GYRO_BIAS_RADPS = 0.035
+AXIS_INDEX = {'x': 0, 'y': 1, 'z': 2}
+
+
+def parse_axes(spec):
+    """Parse an axis map like 'x,-y,-z' into ((index, sign), ...) per base axis.
+
+    Entry i names the sensor axis, with sign, that becomes base_link axis i
+    (forward, left, up). Only proper rotations are accepted: a sensor cannot
+    be mirrored.
+    """
+    tokens = [t.strip().lower() for t in str(spec).split(',')]
+    if len(tokens) != 3:
+        raise ValueError(f'axis map {spec!r} needs three entries, e.g. "x,y,z"')
+    axes = []
+    for token in tokens:
+        sign = -1.0 if token.startswith('-') else 1.0
+        name = token.lstrip('+-')
+        if name not in AXIS_INDEX:
+            raise ValueError(f'axis map {spec!r}: unknown axis {token!r}')
+        axes.append((AXIS_INDEX[name], sign))
+    if sorted(index for index, _ in axes) != [0, 1, 2]:
+        raise ValueError(f'axis map {spec!r} must use each of x, y, z once')
+    m = [[0.0] * 3 for _ in range(3)]
+    for row, (index, sign) in enumerate(axes):
+        m[row][index] = sign
+    det = (m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+           - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+           + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]))
+    if det < 0:
+        raise ValueError(f'axis map {spec!r} is a mirror image, not a rotation')
+    return tuple(axes)
+
+
+def remap(axes, vector):
+    return tuple(sign * vector[index] for index, sign in axes)
 
 
 def pressure_to_z(pressure_pa, surface_pressure_pa, density, gravity,
@@ -82,27 +135,70 @@ class AttitudeFilter:
 
     Yaw: the gyro yaw rate is integrated on every IMU sample and
     correct_yaw() pulls it toward a measured (magnetic) heading with time
-    constant yaw_time_constant_sec. Yaw starts at the first measured heading
-    and is dropped whenever roll/pitch reinitialize.
+    constant yaw_time_constant_sec, or only records the time when blending
+    is off. Yaw starts at the first measured heading and is kept across IMU
+    gaps (counted in self.gaps); only non-finite values drop it.
+
+    Gyro bias: with gyro_bias_sec > 0, the first gyro_bias_sec of
+    continuous stillness is averaged into self.gyro_bias, which is then
+    subtracted from every sample.
     """
 
     def __init__(self, time_constant_sec, gravity, max_gap_sec,
-                 yaw_time_constant_sec=2.0):
+                 yaw_time_constant_sec=2.0, gyro_bias_sec=0.0):
         self.time_constant_sec = time_constant_sec
         self.yaw_time_constant_sec = yaw_time_constant_sec
         self.gravity = gravity
         self.max_gap_sec = max_gap_sec
+        self.gyro_bias_sec = gyro_bias_sec
+        self.gyro_bias = (0.0, 0.0, 0.0)
+        self.bias_ready = gyro_bias_sec <= 0.0
+        self.bias_rejected = None  # the too-large bias, if one was rejected
+        self.gaps = 0
+        self._restart_bias_window()
         self.reset()
+        self.reset_yaw()
 
     def reset(self):
+        """Forget roll/pitch (yaw is kept; see reset_yaw)."""
         self.roll = self.pitch = self.stamp = None
-        self.reset_yaw()
 
     def reset_yaw(self):
         self.yaw = self.yaw_stamp = None
 
-    def correct_yaw(self, stamp, measured_yaw):
-        """Blend a measured heading (stamp in seconds) and return fused yaw."""
+    def _restart_bias_window(self):
+        self._bias_start = None
+        self._bias_sum = [0.0, 0.0, 0.0]
+        self._bias_n = 0
+
+    def _update_bias(self, stamp, norm, gyro):
+        if self.bias_ready:
+            return
+        still = (max(abs(g) for g in gyro) < STILL_GYRO_RADPS and
+                 abs(norm - self.gravity) <= STILL_ACCEL_FRACTION * self.gravity)
+        if not still:
+            self._restart_bias_window()
+            return
+        if self._bias_start is None:
+            self._bias_start = stamp
+        for i in range(3):
+            self._bias_sum[i] += gyro[i]
+        self._bias_n += 1
+        if stamp - self._bias_start >= self.gyro_bias_sec:
+            bias = tuple(v / self._bias_n for v in self._bias_sum)
+            if max(abs(b) for b in bias) <= MAX_GYRO_BIAS_RADPS:
+                self.gyro_bias = bias
+            else:
+                self.bias_rejected = bias
+            self.bias_ready = True
+
+    def correct_yaw(self, stamp, measured_yaw, blend=True):
+        """Blend a measured heading (stamp in seconds) and return fused yaw.
+
+        The first heading initializes yaw. With blend=False later headings
+        are ignored, but the time is still recorded so that blending can
+        resume later without a jump.
+        """
         if not (math.isfinite(stamp) and math.isfinite(measured_yaw)):
             return self.yaw
         if self.yaw is None:
@@ -111,9 +207,10 @@ class AttitudeFilter:
         dt = stamp - self.yaw_stamp
         if dt <= 0.0:
             return self.yaw  # duplicate or out of order
-        gain = dt / (self.yaw_time_constant_sec + dt)
-        self.yaw = wrap_angle(
-            self.yaw + gain * wrap_angle(measured_yaw - self.yaw))
+        if blend:
+            gain = dt / (self.yaw_time_constant_sec + dt)
+            self.yaw = wrap_angle(
+                self.yaw + gain * wrap_angle(measured_yaw - self.yaw))
         self.yaw_stamp = stamp
         return self.yaw
 
@@ -127,16 +224,19 @@ class AttitudeFilter:
         if dt is not None and dt <= 0.0:
             return False  # duplicate or out of order
         if dt is None or dt > self.max_gap_sec:
+            self._restart_bias_window()
             if not accel_ok:
                 self.reset()
                 return False
+            if dt is not None:
+                self.gaps += 1  # rotation during the gap is missed
             self.roll, self.pitch = accel_tilt(*accel)
             self.stamp = stamp
-            self.reset_yaw()  # the gyro history is broken; restart from mag
             return True
 
+        self._update_bias(stamp, norm, gyro)
         # ZYX Euler-angle rates from body rates; yaw does not enter.
-        p, q, r = gyro
+        p, q, r = (g - b for g, b in zip(gyro, self.gyro_bias))
         sr, cr = math.sin(self.roll), math.cos(self.roll)
         tp = math.tan(self.pitch)
         yaw_rate = (q * sr + r * cr) / math.cos(self.pitch)
@@ -151,6 +251,7 @@ class AttitudeFilter:
         if not all(math.isfinite(v) for v in (
                 roll, pitch, 0.0 if yaw is None else yaw)):
             self.reset()
+            self.reset_yaw()
             return False
         if yaw is not None:
             self.yaw = wrap_angle(yaw)
@@ -190,12 +291,26 @@ class DepthYawOdometry(Node):
             'imu_tilt_time_constant_sec': 1.0,
             'use_gyro_yaw': True,
             'imu_yaw_time_constant_sec': 2.0,
+            'use_mag_yaw': True,
+            'imu_gyro_bias_sec': 2.0,
+            'imu_max_tilt_rad': math.radians(45.0),
+            'imu_axes': 'x,y,z',
+            'mag_axes': 'x,y,z',
         }
         self.cfg = {
             name: self.declare_parameter(name, value).value
             for name, value in defaults.items()
         }
         cfg = self.cfg
+        self.imu_axes = parse_axes(cfg['imu_axes'])
+        self.mag_axes = parse_axes(cfg['mag_axes'])
+        if cfg['use_imu'] and not (cfg['use_gyro_yaw'] or cfg['use_mag_yaw']):
+            raise ValueError(
+                'use_gyro_yaw and use_mag_yaw are both false: no yaw source')
+        if not cfg['use_imu'] and not cfg['use_mag_yaw']:
+            self.get_logger().warning(
+                'use_mag_yaw: false needs the IMU; without it (use_imu: false) '
+                'yaw is the magnetic heading anyway.')
         self.publisher = self.create_publisher(Odometry, cfg['odom_topic'], 10)
         self.mag_sub = message_filters.Subscriber(
             self, MagneticField, cfg['mag_topic'],
@@ -230,37 +345,78 @@ class DepthYawOdometry(Node):
         if cfg['use_imu']:
             self.tilt = AttitudeFilter(
                 cfg['imu_tilt_time_constant_sec'], cfg['gravity'],
-                cfg['imu_timeout_sec'], cfg['imu_yaw_time_constant_sec'])
+                cfg['imu_timeout_sec'], cfg['imu_yaw_time_constant_sec'],
+                cfg['imu_gyro_bias_sec'] if cfg['use_gyro_yaw'] else 0.0)
+            self._bias_logged = self.tilt.bias_ready
+            self._gaps_logged = 0
             self.imu_sub = self.create_subscription(
                 Imu, cfg['imu_topic'], self.imu_callback,
                 qos_profile_sensor_data)
+        if not cfg['use_imu']:
+            mode = 'magnetic yaw, assuming a level AUV (use_imu: false)'
+        elif not cfg['use_gyro_yaw']:
+            mode = 'tilt-compensated magnetic yaw'
+        elif cfg['use_mag_yaw']:
+            mode = 'gyro yaw corrected by the magnetometer'
+        else:
+            mode = ('gyro-only yaw (use_mag_yaw: false); keep the AUV still '
+                    f"for {cfg['imu_gyro_bias_sec']:g} s to measure gyro bias")
         self.get_logger().info(
-            f"Publishing z/yaw on {cfg['odom_topic']}; ignoring input frame IDs; "
-            + ((f"tilt-compensating yaw with IMU on {cfg['imu_topic']}"
-                + ('; gyro-fused yaw.' if cfg['use_gyro_yaw']
-                   else '; magnetic yaw only.'))
-               if cfg['use_imu'] else 'assuming a level AUV (use_imu: false).'))
+            f"Publishing z/yaw on {cfg['odom_topic']}; {mode}; "
+            f"imu_axes={cfg['imu_axes']} mag_axes={cfg['mag_axes']}.")
 
     def imu_callback(self, msg):
         if (msg.linear_acceleration_covariance[0] < 0.0
                 or msg.angular_velocity_covariance[0] < 0.0):
             return
         a, w = msg.linear_acceleration, msg.angular_velocity
-        self.tilt.update(
-            stamp_to_sec(msg.header.stamp), (a.x, a.y, a.z), (w.x, w.y, w.z))
+        tilt = self.tilt
+        tilt.update(stamp_to_sec(msg.header.stamp),
+                    remap(self.imu_axes, (a.x, a.y, a.z)),
+                    remap(self.imu_axes, (w.x, w.y, w.z)))
+        if tilt.bias_ready and not self._bias_logged:
+            self._bias_logged = True
+            if tilt.bias_rejected is not None:
+                self.get_logger().error(
+                    'Gyro bias {} rad/s is implausibly large (was the AUV '
+                    'moving?); not subtracting it.'.format(
+                        ', '.join(f'{b:+.4f}' for b in tilt.bias_rejected)))
+            else:
+                self.get_logger().info(
+                    'Gyro bias measured: {} rad/s.'.format(
+                        ', '.join(f'{b:+.5f}' for b in tilt.gyro_bias)))
+        if tilt.gaps != self._gaps_logged:
+            self._gaps_logged = tilt.gaps
+            self.get_logger().warning(
+                f"IMU gap over {self.cfg['imu_timeout_sec']:g} s "
+                f'({tilt.gaps} so far): rotation during it is missed.',
+                throttle_duration_sec=5.0)
 
-    def current_tilt(self, stamp):
-        """Return (roll, pitch) if the IMU estimate is fresh at stamp, else None."""
+    def imu_state(self, stamp):
+        """Return (state, roll, pitch) for the IMU at stamp.
+
+        state is 'off' (use_imu false), 'stale' (no fresh estimate),
+        'untrusted' (fresh, but tilted beyond imu_max_tilt_rad, so mounted
+        wrong or upside down) or 'ok'.
+        """
         tilt = self.tilt
         if tilt is None:
-            return None
+            return 'off', None, None
         if tilt.stamp is None or abs(
                 stamp_to_sec(stamp) - tilt.stamp) > self.cfg['imu_timeout_sec']:
             self.get_logger().warning(
-                'No fresh IMU data; assuming a level AUV for yaw.',
+                'No fresh IMU data; yaw follows the magnetometer until it returns.',
                 throttle_duration_sec=5.0)
-            return None
-        return tilt.roll, tilt.pitch
+            return 'stale', None, None
+        limit = self.cfg['imu_max_tilt_rad']
+        if abs(tilt.roll) > limit or abs(tilt.pitch) > limit:
+            self.get_logger().error(
+                f'IMU reads roll {math.degrees(tilt.roll):.0f} deg, pitch '
+                f'{math.degrees(tilt.pitch):.0f} deg: board mounted differently '
+                'from base_link? Check imu_axes. Not using the IMU; yaw is the '
+                'raw magnetic heading.', throttle_duration_sec=5.0)
+            return 'untrusted', None, None
+        return 'ok', tilt.roll, tilt.pitch
 
     def pressure_pair_callback(self, pressure, surface_pressure):
         self.pressure_pair_filter.signalMessage(SimpleNamespace(
@@ -288,21 +444,24 @@ class DepthYawOdometry(Node):
         z = pressure_to_z(
             pressure.fluid_pressure, surface_pressure_pa,
             cfg['water_density'], cfg['gravity'], cfg['surface_z_m'])
-        bx, by = field.x, field.y
-        tilt = self.current_tilt(pressure.header.stamp)
-        if tilt is not None:
-            bx, by = tilt_compensate(field.x, field.y, field.z, *tilt)
+        fx, fy, fz = remap(self.mag_axes, (field.x, field.y, field.z))
+        bx, by = fx, fy
+        state, roll, pitch = self.imu_state(pressure.header.stamp)
+        if state == 'ok':
+            bx, by = tilt_compensate(fx, fy, fz, roll, pitch)
         yaw = magnetic_yaw(
             bx, by, cfg['magnetic_declination_rad'],
             cfg['world_yaw_offset_rad'])
         if self.tilt is not None and cfg['use_gyro_yaw']:
-            if tilt is None:
-                self.tilt.reset_yaw()  # restart from mag when the IMU returns
+            if state == 'untrusted':
+                self.tilt.reset_yaw()  # never integrate a gyro we don't trust
             else:
+                # The magnetometer corrects yaw when use_mag_yaw is on, and
+                # always while the IMU is stale, so yaw neither jumps nor
+                # freezes; the gyro takes over again when the IMU returns.
                 yaw = self.tilt.correct_yaw(
-                    stamp_to_sec(pressure.header.stamp), yaw)
-
-        print(f"z: {z}, yaw: {yaw}")
+                    stamp_to_sec(pressure.header.stamp), yaw,
+                    blend=cfg['use_mag_yaw'] or state != 'ok')
 
         odom = Odometry()
         # Depth is measured at this stamp; magnetic data is within sync_slop_sec.
