@@ -8,7 +8,7 @@ from .bench import BenchConfig
 def parse_config(argv=None):
     parser = argparse.ArgumentParser(description='ISOLATED THRUSTER BENCH; independent PDB kill required')
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument('--thruster', type=int, choices=range(1, 9), default=3,
+    selection.add_argument('--thruster', type=int, choices=range(1, 9), default=None,
                            help='startup-only single wire channel 1..8 (default 3)')
     selection.add_argument('--thrusters', type=int, nargs='+',
                            help='startup-only group of 2..4 distinct wire channels 1..8; shared scalar command')
@@ -22,6 +22,10 @@ def parse_config(argv=None):
     parser.add_argument('--max-active-s', type=float, default=2.)
     parser.add_argument('--log-directory', default='~/.ros/hornet_can/bench')
     args = parser.parse_args(argv)
+    # Default applied after parsing: some argparse versions (e.g. Python 3.12.3)
+    # skip the mutex check when the passed value is the default object (int 3).
+    if args.thruster is None:
+        args.thruster = 3
     try:
         return BenchConfig(**vars(args))
     except ValueError as exc:

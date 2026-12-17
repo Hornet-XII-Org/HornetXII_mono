@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: ros:jazzy-ros-base
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Simulation stack: needs Gazebo / gz_ros2_control, not run in CI.
+      # The DAVE submodule is not checked out, so its packages are absent.
+      SKIP_PACKAGES: assembly_software_test auv_sims hornet_sim sauvc_world auv_controls
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          apt-get update && apt-get install -y python3-pip
+          rosdep update --rosdistro jazzy
+          source /opt/ros/jazzy/setup.bash
+          paths=$(colcon list --paths-only --base-paths src --packages-ignore $SKIP_PACKAGES)
+          rosdep install --from-paths $paths --ignore-src --rosdistro jazzy -y \
+            --skip-keys "$SKIP_PACKAGES ament_python ament_pytest"
+
+      - name: Build
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon build --base-paths src --packages-ignore $SKIP_PACKAGES \
+            --event-handlers console_cohesion+ \
+            --cmake-args -DPython3_EXECUTABLE=/usr/bin/python3
+
+      - name: Test packages
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon test --base-paths src --packages-ignore $SKIP_PACKAGES \
+            --python-testing pytest --event-handlers console_cohesion+
+          colcon test-result --verbose
+
+      - name: Test bringup
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          source install/setup.bash
+          if compgen -G 'src/bringup/test_*.py' > /dev/null; then
+            python3 -m pytest -v src/bringup
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: |
+            build/*/test_results
+            build/*/pytest.xml
+          if-no-files-found: ignore
