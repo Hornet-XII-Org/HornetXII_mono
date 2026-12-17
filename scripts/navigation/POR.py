@@ -1,4 +1,5 @@
 import rclpy
+from rclpy.signals import SignalHandlerOptions
 import math
 import time
 from nav_msgs.msg import Odometry
@@ -18,16 +19,39 @@ delayBetweenStages = 1 #s
 depth = -0.5
 swimSpeedLinear = 30.0
 swimSpeedAngular = 20.0
+# Stop the turn this far short of 180 deg to allow for overshoot
+turnAngle = math.pi - math.radians(10)
 
 
 # Determined on script start
 forwardHeading = None
+# Heading held while surfacing; set when stage 4 starts
+surfaceHeading = None
+# Rotation accumulated during the 180, robust to drift and heading wrap-around
+turnedAngle = 0.0
+lastTurnYaw = None
 timer = time.perf_counter()
 localization = None
 
-def main():   
-    global stage, timer, forwardHeading
-    rclpy.init()
+
+def wrapAngle(angle):
+    return math.atan2(math.sin(angle), math.cos(angle))
+
+
+def makeReference(z, yaw):
+    # The controller closes yaw on /reference, so it must carry the heading to
+    # hold; an identity quaternion would steer the vehicle to yaw 0.
+    pose = Pose()
+    pose.position.z = z
+    pose.orientation.z = math.sin(yaw / 2.0)
+    pose.orientation.w = math.cos(yaw / 2.0)
+    return pose
+
+
+def main():
+    global stage, timer, forwardHeading, surfaceHeading, turnedAngle, lastTurnYaw
+    # Handle Ctrl+C ourselves so the context is still valid for the stop command.
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node("POR_script")
 
     def onLocalizationReceive(msg):
@@ -61,11 +85,7 @@ def main():
 
             # Dive down
             if (stage == 0):
-                pose = Pose()                            
-                pose.position.z = depth
-                pose.orientation.w = 1.0
-
-                zPublisher.publish(pose)
+                zPublisher.publish(makeReference(depth, forwardHeading))
 
                 if (abs(localization.pose.pose.position.z - depth) < 0.1):
                     print("swimming forward")                    
@@ -86,7 +106,9 @@ def main():
                     twistPublisher.publish(Twist())
                     time.sleep(delayBetweenStages)
                     stage += 1
-                    timer = time.perf_counter() 
+                    timer = time.perf_counter()
+                    turnedAngle = 0.0
+                    lastTurnYaw = None
 
             #180
             elif (stage == 2):
@@ -94,11 +116,13 @@ def main():
                 twist.angular.z = swimSpeedAngular
 
                 twistPublisher.publish(twist)
-                turn_angle = math.pi - math.radians(10)
-                reverseHeading = math.atan2(math.sin(forwardHeading + turn_angle), math.cos(forwardHeading + turn_angle))
-                headingError = math.atan2(math.sin(reverseHeading - yawHeading), math.cos(reverseHeading - yawHeading))
-                print(headingError)
-                if (headingError <= 0.1):
+                # Measure how far we have actually turned since the stage began,
+                # rather than comparing against an absolute heading: drift before
+                # the turn would otherwise make it end immediately.
+                if (lastTurnYaw is not None):
+                    turnedAngle += wrapAngle(yawHeading - lastTurnYaw)
+                lastTurnYaw = yawHeading
+                if (abs(turnedAngle) >= turnAngle):
                     print("swimming back")       
                     twistPublisher.publish(Twist())
                     time.sleep(delayBetweenStages)
@@ -113,29 +137,33 @@ def main():
 
                 twistPublisher.publish(twist)  
                 if (time.perf_counter() - timer > swimForwardDuration):
-                    print("surfacing")      
+                    print("surfacing")
                     twistPublisher.publish(Twist())
                     time.sleep(delayBetweenStages)
                     stage += 1
                     timer = time.perf_counter()
+                    surfaceHeading = None
 
             # surface
             elif (stage == 4):
-                pose = Pose()                            
-                pose.position.z = 0.0
-                pose.orientation.w = 1.0
-
-                zPublisher.publish(pose)
+                if (surfaceHeading is None):
+                    surfaceHeading = yawHeading
+                zPublisher.publish(makeReference(0.0, surfaceHeading))
 
                 if (abs(localization.pose.pose.position.z - 0.0) < 0.1):
                     print("POR script completed")
                     break
-                
-                                
 
-    except:
+    except KeyboardInterrupt:
+        print("POR script interrupted")
+    finally:
+        # The controller holds the last /cmd_vel indefinitely, so always leave
+        # it with a zero command; otherwise an abort mid-swim keeps thrusting.
+        twistPublisher.publish(Twist())
+        time.sleep(0.2)
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 if __name__ == "__main__":
     main()
