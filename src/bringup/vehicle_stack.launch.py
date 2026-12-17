@@ -9,6 +9,7 @@ from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -39,6 +40,7 @@ def build_stack(context):
             'mag_topic': '/sensors/magnetic_field',
             'pressure_topic': '/sensors/depth',
             'surface_pressure_topic': '/sensors/depth/surface_pressure',
+            'use_imu': ParameterValue(LaunchConfiguration('use_imu'), value_type=bool),
             'use_sim_time': False}])
     controller = Node(
         package='auv_controls', executable='PIDController', output='screen',
@@ -61,5 +63,7 @@ def build_stack(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('params_file', default_value=str(ROOT / 'src/comms/hornet_can/config/vehicle.yaml')),
+        DeclareLaunchArgument('use_imu', default_value='false',
+                              description='Tilt-compensate localizer yaw with /sensors/imu'),
         OpaqueFunction(function=build_stack),
     ])

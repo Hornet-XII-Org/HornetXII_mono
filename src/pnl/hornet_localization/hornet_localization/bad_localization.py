@@ -2,8 +2,14 @@
 """Publish partial ENU odometry from pressure and a calibrated magnetometer.
 
 Test version: ignore input frame IDs and use the readings directly.
-Assume a level AUV, magnetic axes forward/left/up, and pressure at the body origin.
+Assume magnetic and IMU axes forward/left/up, and pressure at the body origin.
 Only z and yaw are measured. Configure parameters at startup.
+
+Without the IMU (use_imu: false, the default) the AUV is assumed level. With
+use_imu: true, a complementary filter estimates roll/pitch from the raw IMU and
+the magnetic field is tilt-compensated before the heading is taken. Roll and
+pitch are only used for that correction; they are not published. If the IMU
+is silent or stale, the node falls back to the level assumption.
 """
 
 import math
@@ -14,10 +20,13 @@ import rclpy
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import FluidPressure, MagneticField
+from sensor_msgs.msg import FluidPressure, Imu, MagneticField
 
 
 UNOBSERVED_VARIANCE = 1.0e6
+# Skip the accelerometer correction while |a| differs from gravity by more than
+# this fraction: the AUV is accelerating, so a is no longer just gravity.
+ACCEL_GATE_FRACTION = 0.1
 
 
 def pressure_to_z(pressure_pa, surface_pressure_pa, density, gravity,
@@ -34,7 +43,88 @@ def magnetic_yaw(bx, by, declination, world_yaw_offset):
     rotates ENU headings into a differently aligned output world frame.
     """
     yaw = math.pi / 2 - math.atan2(by, bx) - declination + world_yaw_offset
-    return math.atan2(math.sin(yaw), math.cos(yaw))
+    return wrap_angle(yaw)
+
+
+def wrap_angle(angle):
+    return math.atan2(math.sin(angle), math.cos(angle))
+
+
+def tilt_compensate(bx, by, bz, roll, pitch):
+    """Rotate a FLU body-frame field into the level (yaw-only) frame.
+
+    Roll and pitch follow the ZYX (yaw-pitch-roll) convention. Returns the
+    horizontal components (x, y) for magnetic_yaw().
+    """
+    sr, cr = math.sin(roll), math.cos(roll)
+    sp, cp = math.sin(pitch), math.cos(pitch)
+    z_rolled = by * sr + bz * cr
+    return bx * cp + z_rolled * sp, by * cr - bz * sr
+
+
+def accel_tilt(ax, ay, az):
+    """Roll and pitch from specific force (reads +g on z when level)."""
+    return math.atan2(ay, az), math.atan2(-ax, math.hypot(ay, az))
+
+
+class TiltFilter:
+    """Complementary roll/pitch filter for a raw 6-axis IMU.
+
+    The gyro is integrated for short-term motion and the estimate is pulled
+    toward the gravity direction with time constant time_constant_sec. The
+    accelerometer correction is skipped while |a| is far from gravity. The
+    first usable accelerometer sample, or one after a gap longer than
+    max_gap_sec, (re)initializes the estimate.
+    """
+
+    def __init__(self, time_constant_sec, gravity, max_gap_sec):
+        self.time_constant_sec = time_constant_sec
+        self.gravity = gravity
+        self.max_gap_sec = max_gap_sec
+        self.reset()
+
+    def reset(self):
+        self.roll = self.pitch = self.stamp = None
+
+    def update(self, stamp, accel, gyro):
+        """Feed one sample (stamp in seconds). Return True if it was used."""
+        if not all(math.isfinite(v) for v in (stamp, *accel, *gyro)):
+            return False
+        norm = math.sqrt(sum(a * a for a in accel))
+        accel_ok = abs(norm - self.gravity) <= ACCEL_GATE_FRACTION * self.gravity
+        dt = None if self.stamp is None else stamp - self.stamp
+        if dt is not None and dt <= 0.0:
+            return False  # duplicate or out of order
+        if dt is None or dt > self.max_gap_sec:
+            if not accel_ok:
+                self.reset()
+                return False
+            self.roll, self.pitch = accel_tilt(*accel)
+            self.stamp = stamp
+            return True
+
+        # ZYX Euler-angle rates from body rates; yaw does not enter.
+        p, q, r = gyro
+        sr, cr = math.sin(self.roll), math.cos(self.roll)
+        tp = math.tan(self.pitch)
+        roll = self.roll + dt * (p + (q * sr + r * cr) * tp)
+        pitch = self.pitch + dt * (q * cr - r * sr)
+        if accel_ok:
+            gain = dt / (self.time_constant_sec + dt)
+            accel_roll, accel_pitch = accel_tilt(*accel)
+            roll += gain * wrap_angle(accel_roll - roll)
+            pitch += gain * (accel_pitch - pitch)
+        if not (math.isfinite(roll) and math.isfinite(pitch)):
+            self.reset()
+            return False
+        self.roll = wrap_angle(roll)
+        self.pitch = max(-math.pi / 2, min(math.pi / 2, pitch))
+        self.stamp = stamp
+        return True
+
+
+def stamp_to_sec(stamp):
+    return stamp.sec + stamp.nanosec * 1e-9
 
 
 class DepthYawOdometry(Node):
@@ -57,6 +147,10 @@ class DepthYawOdometry(Node):
             'yaw_variance_floor': math.radians(5.0)**2,
             'sync_slop_sec': 0.1,
             'sync_queue_size': 30,
+            'use_imu': False,
+            'imu_topic': '/sensors/imu',
+            'imu_timeout_sec': 0.2,
+            'imu_tilt_time_constant_sec': 1.0,
         }
         self.cfg = {
             name: self.declare_parameter(name, value).value
@@ -91,8 +185,41 @@ class DepthYawOdometry(Node):
             subscribers,
             queue_size=cfg['sync_queue_size'], slop=cfg['sync_slop_sec'])
         self.synchronizer.registerCallback(callback)
+        # The IMU stays out of the synchronizer: it runs much faster than the
+        # other sensors, and losing it must not stop the output.
+        self.tilt = None
+        if cfg['use_imu']:
+            self.tilt = TiltFilter(
+                cfg['imu_tilt_time_constant_sec'], cfg['gravity'],
+                cfg['imu_timeout_sec'])
+            self.imu_sub = self.create_subscription(
+                Imu, cfg['imu_topic'], self.imu_callback,
+                qos_profile_sensor_data)
         self.get_logger().info(
-            f"Publishing z/yaw on {cfg['odom_topic']}; ignoring input frame IDs.")
+            f"Publishing z/yaw on {cfg['odom_topic']}; ignoring input frame IDs; "
+            + (f"tilt-compensating yaw with IMU on {cfg['imu_topic']}."
+               if cfg['use_imu'] else 'assuming a level AUV (use_imu: false).'))
+
+    def imu_callback(self, msg):
+        if (msg.linear_acceleration_covariance[0] < 0.0
+                or msg.angular_velocity_covariance[0] < 0.0):
+            return
+        a, w = msg.linear_acceleration, msg.angular_velocity
+        self.tilt.update(
+            stamp_to_sec(msg.header.stamp), (a.x, a.y, a.z), (w.x, w.y, w.z))
+
+    def current_tilt(self, stamp):
+        """Return (roll, pitch) if the IMU estimate is fresh at stamp, else None."""
+        tilt = self.tilt
+        if tilt is None:
+            return None
+        if tilt.stamp is None or abs(
+                stamp_to_sec(stamp) - tilt.stamp) > self.cfg['imu_timeout_sec']:
+            self.get_logger().warning(
+                'No fresh IMU data; assuming a level AUV for yaw.',
+                throttle_duration_sec=5.0)
+            return None
+        return tilt.roll, tilt.pitch
 
     def pressure_pair_callback(self, pressure, surface_pressure):
         self.pressure_pair_filter.signalMessage(SimpleNamespace(
@@ -120,8 +247,12 @@ class DepthYawOdometry(Node):
         z = pressure_to_z(
             pressure.fluid_pressure, surface_pressure_pa,
             cfg['water_density'], cfg['gravity'], cfg['surface_z_m'])
+        bx, by = field.x, field.y
+        tilt = self.current_tilt(pressure.header.stamp)
+        if tilt is not None:
+            bx, by = tilt_compensate(field.x, field.y, field.z, *tilt)
         yaw = magnetic_yaw(
-            field.x, field.y, cfg['magnetic_declination_rad'],
+            bx, by, cfg['magnetic_declination_rad'],
             cfg['world_yaw_offset_rad'])
 
         print(f"z: {z}, yaw: {yaw}")
