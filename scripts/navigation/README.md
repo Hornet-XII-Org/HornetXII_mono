@@ -42,6 +42,29 @@ full navigation solution. This temporary localizer assumes level FLU magnetic
 axes and ignores incoming frame IDs; verify calibration/axes before pool use.
 Expect `tx_permitted: false` and zero transmitted frames throughout.
 
+## Unmanned POR run (SAUVC video, untethered)
+
+`unmanned_por.sh` runs `unmanned_por.py` inside tmux on the Jetson, so the run keeps
+going after the tether and SSH session are unplugged. Sequence: preflight, countdown
+(thrusters disarmed, unplug the tether now), arm via `/comms/can/arm`, dive, swim,
+turn 180 **clockwise**, swim back, surface, disarm. Any problem (kill switch, stale
+localization or bridge status, stage timeout, Ctrl+C) zeroes the command and disarms.
+
+```bash
+ssh hornetxii@<robot-ip>
+cd ~/HornetXII_mono
+python3 scripts/navigation/unmanned_por.py --check   # preflight only, never arms
+scripts/navigation/unmanned_por.sh                   # real run; options are passed on
+# ...unplug the tether during the 30 s countdown...
+tmux attach -t unmanned                              # after reconnecting
+```
+
+Useful options: `--start-delay 30`, `--swim-s 2`, `--depth -0.5`, `--hold-s 5` (hold
+at depth before surfacing, for the kill switch demo), `--turn cw|ccw`. Try it in the
+sim with `--sim`. Logs and an MCAP bag of each run go to `~/por_runs/<date_time>/`
+(open the bag in Foxglove). `tmux kill-session -t unmanned` ends it, including the
+control stack if the launcher started it.
+
 ## Legacy manual POR/controller procedure — NOT for out-of-water checkout
 
 The existing instructions below are retained for reference, not authorization to
