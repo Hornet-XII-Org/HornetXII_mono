@@ -21,8 +21,6 @@ swimSpeedLinear = 30.0
 swimSpeedAngular = 20.0
 # End the open-loop turn this far short of 180 deg; the yaw PID finishes it
 turnAngle = math.pi - math.radians(10)
-# Give up on the open-loop turn after this long and surface instead
-turnTimeout = 8 #s  (expected turn ~2-3 s at full yaw thrust)
 # Extra pause after the turn so the yaw PID can settle on 180 before swimming back
 turnSettleExtra = 1 #s
 
@@ -139,13 +137,6 @@ def main():
                     time.sleep(delayBetweenStages + turnSettleExtra)
                     stage += 1
                     timer = time.perf_counter() 
-                elif (time.perf_counter() - timer > turnTimeout):
-                    print(f"turn timed out after {turnTimeout:.0f}s at "
-                          f"{math.degrees(turnedAngle):.0f} deg; surfacing")
-                    twistPublisher.publish(Twist())
-                    time.sleep(delayBetweenStages)
-                    stage = 4
-                    surfaceHeading = None
 
 
             # swim back
