@@ -49,6 +49,16 @@ VehicleController::VehicleController(const ControllerConfig& cfg,
       throw std::invalid_argument("thrust_signs entries must be -1 or +1");
     }
   }
+  {
+    std::array<bool, 8> seen{};
+    for (size_t i = 0; i < 8; ++i) {
+      const int slot = cfg_.esc_slot[i];
+      if (slot < 0 || slot > 7 || seen[static_cast<size_t>(slot)]) {
+        throw std::invalid_argument("esc_slot must be a permutation of 0..7");
+      }
+      seen[static_cast<size_t>(slot)] = true;
+    }
+  }
   if (!std::isfinite(cfg_.command_timeout_s) || cfg_.command_timeout_s <= 0.0 ||
       !std::isfinite(cfg_.heartbeat_timeout_s) || cfg_.heartbeat_timeout_s <= 0.0 ||
       !std::isfinite(cfg_.arm_timeout_s) || cfg_.arm_timeout_s <= 0.0 ||
@@ -271,12 +281,11 @@ std::vector<CanFrame> VehicleController::tick(double now_s) {
     for (size_t i = 0; i < 8; ++i) {
       if (cmd_time_s_[i].has_value() && (now_s - *cmd_time_s_[i]) <= cfg_.command_timeout_s) {
         const double signed_force = cmd_force_n_[i] * static_cast<double>(cfg_.thrust_signs[i]);
-        pwm[i] = thrust_map_.map_force_n(signed_force);
-        if (pwm[i] != PWM_NEUTRAL_US) {
+        const size_t slot = static_cast<size_t>(cfg_.esc_slot[i]);
+        pwm[slot] = thrust_map_.map_force_n(signed_force);
+        if (pwm[slot] != PWM_NEUTRAL_US) {
           all_neutral = false;
         }
-      } else {
-        pwm[i] = PWM_NEUTRAL_US;
       }
     }
   }

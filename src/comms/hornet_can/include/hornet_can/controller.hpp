@@ -27,6 +27,9 @@ struct ControllerConfig {
   std::array<double, 8> thrust_limits_n = {
       16.25, 16.25, 16.25, 16.25, 16.25, 16.25, 16.25, 16.25};
   std::array<int, 8> thrust_signs = {1, 1, 1, 1, 1, 1, 1, 1};
+  // esc_slot[i] = 0-based PWM/ESC slot driven by ROS thruster i+1 (physical number).
+  // Must be a permutation of 0..7. Status output_pwm_us is reported in slot order.
+  std::array<int, 8> esc_slot = {0, 1, 2, 3, 4, 5, 6, 7};
   double command_timeout_s = 0.5;
   double heartbeat_timeout_s = 1.0;
   double arm_timeout_s = 2.0;

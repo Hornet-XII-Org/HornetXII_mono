@@ -122,3 +122,14 @@ TEST(Controller, KillSwitchFaultAutoRecoversToDisarmedNeverArmed) {
   EXPECT_EQ(ctrl.state(), ControlState::DISARMED);
   EXPECT_TRUE(ctrl.status(1.57).ready_to_arm);
 }
+
+TEST(Controller, EscSlotMustBeAPermutation) {
+  T200ThrustMap map(16, 1250, 1750, HORNET_CAN_TEST_DATA_DIR);
+  ControllerConfig cfg;
+  cfg.esc_slot = {7, 0, 5, 2, 6, 1, 4, 3};
+  EXPECT_NO_THROW(VehicleController(cfg, map, 0.0));
+  cfg.esc_slot = {0, 0, 2, 3, 4, 5, 6, 7};  // duplicate slot
+  EXPECT_THROW(VehicleController(cfg, map, 0.0), std::invalid_argument);
+  cfg.esc_slot = {0, 1, 2, 3, 4, 5, 6, 8};  // out of range
+  EXPECT_THROW(VehicleController(cfg, map, 0.0), std::invalid_argument);
+}

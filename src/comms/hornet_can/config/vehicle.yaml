@@ -5,6 +5,9 @@ can_vehicle_bridge:
     thruster_voltage_v: 16.0
     thrust_limits_n: [17.26, 17.26, 17.26, 17.26, 17.26, 17.26, 17.26, 17.26]
     thrust_signs: [-1, 1, 1, -1, 1, 1, 1, 1]
+    # ROS thruster N (physical number, index N-1) -> 0-based ESC slot. From the
+    # wiring photo (ESC->physical: 1->2, 2->6, 3->4, 4->8, 5->7, 6->3, 7->5, 8->1).
+    esc_slot_for_thruster: [7, 0, 5, 2, 6, 1, 4, 3]
     pwm_min_us: 1300
     pwm_max_us: 1700
     command_timeout_s: 0.5

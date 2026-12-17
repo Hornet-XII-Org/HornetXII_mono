@@ -104,14 +104,18 @@ class CanBridgeNode : public rclcpp::Node {
         "thrust_limits_n", {16.25, 16.25, 16.25, 16.25, 16.25, 16.25, 16.25, 16.25});
     const auto signs_vec = declare_parameter<std::vector<int64_t>>(
         "thrust_signs", {1, 1, 1, 1, 1, 1, 1, 1});
+    const auto slots_vec = declare_parameter<std::vector<int64_t>>(
+        "esc_slot_for_thruster", {0, 1, 2, 3, 4, 5, 6, 7});
     const int64_t pwm_min = declare_parameter<int64_t>("pwm_min_us", 1250);
     const int64_t pwm_max = declare_parameter<int64_t>("pwm_max_us", 1750);
 
     hornet_can::ControllerConfig cfg;
-    if (limits_vec.size() != 8 || signs_vec.size() != 8) {
-      throw std::invalid_argument("thrust_limits_n and thrust_signs must each have 8 elements");
+    if (limits_vec.size() != 8 || signs_vec.size() != 8 || slots_vec.size() != 8) {
+      throw std::invalid_argument(
+          "thrust_limits_n, thrust_signs and esc_slot_for_thruster must each have 8 elements");
     }
     for (size_t i = 0; i < 8; ++i) {
+      cfg.esc_slot[i] = static_cast<int>(slots_vec[i]);
       cfg.thrust_limits_n[i] = limits_vec[i];
       cfg.thrust_signs[i] = static_cast<int>(signs_vec[i]);
     }
