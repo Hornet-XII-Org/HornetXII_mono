@@ -56,7 +56,8 @@ public:
         this->declare_parameter("settle_time", 0.7);
         this->declare_parameter("tam_inv", this->defaultTamInverse);
         this->declare_parameter("max_thruster_force", 12.0);
-        // Seconds a /cmd_vel stays in effect for thrusters 1-4; 0 holds it until the next one.
+        // Seconds a /cmd_vel stays in effect for surge/sway and manual yaw;
+        // 0 holds it until the next command.
         this->declare_parameter("xy_command_hold", 0.0);
         this->dist_for_reached = this->declare_parameter("dist_for_reached", this->dist_for_reached);
         const auto tam = this->get_parameter("tam_inv").as_double_array();
@@ -70,7 +71,8 @@ public:
         }                        
 
 
-        // Retain the existing gain parameters; only the z PID is computed below.
+        // Retain the existing gain parameters; the yaw and z PIDs are computed
+        // below, while teleop supplies surge/sway.
         this->strategy.type = control_toolbox::AntiWindupStrategy::CONDITIONAL_INTEGRATION;
         this->strategy.error_deadband = 0.10;
         const std::array<std::string, 4> dirs{"x", "y", "z", "yaw"};        
@@ -202,9 +204,16 @@ public:
     double settled_since = std::numeric_limits<double>::quiet_NaN();
     bool has_reference = false;
     rclcpp::TimerBase::SharedPtr publish_timer_;
-    // Teleop owns indices 0-3 (thrusters 1-4); depth PID owns indices 4-7.
-    // Only publishThrusters() sends messages, on the shared 50 Hz timer.
+    // Teleop supplies surge/sway and optional manual yaw; the yaw and depth
+    // PIDs own indices 0-3 and 4-7 together with teleop. Only
+    // publishThrusters() sends messages, on the shared 50 Hz timer.
     std::array<double, 8> thrust_out{};
+    double cmd_x = 0.0;
+    double cmd_y = 0.0;
+    double cmd_yaw = 0.0;
+    bool manual_yaw_active = false;
+    double prev_yaw_error = 0.0;
+    bool yaw_pid_primed = false;
     std::chrono::steady_clock::time_point last_state{}, last_reference{}, last_command{};
 
     rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr thrusterPub[8];    
@@ -237,16 +246,25 @@ public:
     void resetPids()
     {
         for (auto& pid : pids) { pid.reset(); }
+        manual_yaw_active = false;
+        yaw_pid_primed = false;
         settled_since = std::numeric_limits<double>::quiet_NaN();
     }
 
-    // Teleop controls horizontal thrust independently of the depth PID.
+    // Teleop supplies surge/sway and optional manual yaw. The latest command is
+    // combined with the closed-loop yaw PID in stateCallback().
     void cmdCallback(const geometry_msgs::msg::Twist::ConstSharedPtr msg)
-    {    
+    {
+        if (!this->get_parameter("accept_cmd_vel").as_bool()) { return; }
+        if (!std::isfinite(msg->linear.x) || !std::isfinite(msg->linear.y) ||
+            !std::isfinite(msg->angular.z)) {
+            return;
+        }
         last_command = std::chrono::steady_clock::now();
-        // Keep the existing yaw command on the horizontal thrusters.
+        cmd_x = msg->linear.x;
+        cmd_y = msg->linear.y;
+        cmd_yaw = msg->angular.z;
         // linear.z is intentionally ignored: vertical thrust comes from the PID.
-        commandForceXY(msg->linear.x, msg->linear.y, msg->angular.z);
     }
 
     /*
@@ -289,7 +307,7 @@ public:
             resetPids();
             return;
         }
-        // Only depth is controlled by PID; horizontal thrust is owned by teleop.
+        // Depth and yaw are closed-loop; surge/sway come from the latest teleop command.
         geometry_msgs::msg::Pose state = msg->pose.pose;
         if (active_goal && active_goal->is_canceling()) {
             reference = state;
@@ -310,13 +328,15 @@ public:
 
         double dz = reference.position.z - state.position.z;    
         
-        const double yawError = std::atan2(
+        double yawError = std::atan2(
             std::sin(refYaw - stateYaw),
             std::cos(refYaw - stateYaw));
 
         const double dt = currentStamp-prev_timestamp;
+        const bool use_velocity_derivative =
+            this->get_parameter("use_velocity_derivative").as_bool();
         double zEffort;
-        if (this->get_parameter("use_velocity_derivative").as_bool()) {
+        if (use_velocity_derivative) {
             const auto& q = state.orientation;
             const tf2::Vector3 world_velocity = tf2::quatRotate(
                 tf2::Quaternion(q.x, q.y, q.z, q.w), tf2::Vector3(v.linear.x, v.linear.y, v.linear.z));
@@ -326,6 +346,41 @@ public:
         }
         zEffort += this->get_parameter("heave_feedforward").as_double();
 
+        const double xy_hold = this->get_parameter("xy_command_hold").as_double();
+        const bool teleop_fresh = xy_hold <= 0.0 ||
+            std::chrono::duration<double>(last_state - last_command).count() <= xy_hold;
+        const double teleop_x = teleop_fresh ? cmd_x : 0.0;
+        const double teleop_y = teleop_fresh ? cmd_y : 0.0;
+        const bool manual_yaw = teleop_fresh && cmd_yaw != 0.0;
+
+        double yawEffort;
+        if (manual_yaw) {
+            if (!manual_yaw_active) {
+                pids[3].reset();
+                yaw_pid_primed = false;
+            }
+            // Latch the reference heading to the measured heading while teleop
+            // yaw is active so releasing it holds the new heading.
+            reference.orientation = state.orientation;
+            yawError = 0.0;
+            yawEffort = cmd_yaw;
+        } else {
+            if (manual_yaw_active) {
+                pids[3].reset();
+                yaw_pid_primed = false;
+            }
+            // Supply the derivative explicitly so the first sample and manual
+            // handoff do not kick from a stale previous error.
+            const double yawErrorDot = use_velocity_derivative
+                ? -v.angular.z
+                : (yaw_pid_primed ? (yawError - prev_yaw_error) / dt : 0.0);
+            yawEffort = pids[3].compute_command(yawError, yawErrorDot, dt);
+            prev_yaw_error = yawError;
+            yaw_pid_primed = true;
+        }
+        manual_yaw_active = manual_yaw;
+
+        commandForceXY(teleop_x, teleop_y, yawEffort);
         commandForceZ(zEffort);
 
         // handle active actions

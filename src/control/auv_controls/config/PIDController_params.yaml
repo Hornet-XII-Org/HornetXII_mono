@@ -24,7 +24,9 @@ PIDController:
 
     yaw_p: 0.8
     yaw_i: 0.0
-    yaw_d: 2.0
+    # Lower D for raw magnetometer yaw; use use_velocity_derivative with gyro Z
+    # if measured angular velocity is available.
+    yaw_d: 0.5
 
     #x-y thrusters
     thruster_1_coefficient: 1.0
