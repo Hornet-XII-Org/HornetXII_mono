@@ -9,8 +9,8 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('channel', default_value='can0'),
-        DeclareLaunchArgument('use_imu', default_value='false',
-                              description='Tilt-compensate yaw with /sensors/imu'),
+        DeclareLaunchArgument('use_imu', default_value='true',
+                              description='Fuse /sensors/imu into yaw (false = magnetometer only)'),
         Node(
             package='hornet_can',
             executable='can_vehicle_bridge',

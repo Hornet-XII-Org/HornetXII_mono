@@ -63,7 +63,7 @@ def build_stack(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('params_file', default_value=str(ROOT / 'src/comms/hornet_can/config/vehicle.yaml')),
-        DeclareLaunchArgument('use_imu', default_value='false',
-                              description='Tilt-compensate localizer yaw with /sensors/imu'),
+        DeclareLaunchArgument('use_imu', default_value='true',
+                              description='Fuse /sensors/imu into localizer yaw (false = magnetometer only)'),
         OpaqueFunction(function=build_stack),
     ])

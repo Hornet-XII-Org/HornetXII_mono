@@ -6,7 +6,7 @@ import rclpy
 from sensor_msgs.msg import FluidPressure, Imu, MagneticField
 
 from hornet_localization.bad_localization import (
-    DepthYawOdometry, TiltFilter, accel_tilt, magnetic_yaw, tilt_compensate)
+    DepthYawOdometry, AttitudeFilter, accel_tilt, magnetic_yaw, tilt_compensate)
 
 G = 9.80665
 # ENU Earth field pointing north and down (tesla), like the northern hemisphere.
@@ -63,7 +63,7 @@ def test_accel_tilt_recovers_roll_and_pitch(yaw, pitch, roll):
 
 
 def make_filter():
-    return TiltFilter(time_constant_sec=1.0, gravity=G, max_gap_sec=0.2)
+    return AttitudeFilter(time_constant_sec=1.0, gravity=G, max_gap_sec=0.2)
 
 
 def gravity(pitch, roll, scale=1.0):
@@ -223,3 +223,150 @@ def test_imu_without_accel_or_gyro_is_ignored(make_node, field):
     getattr(msg, field + '_covariance')[0] = -1.0
     node.imu_callback(msg)
     assert node.tilt.stamp is None
+
+
+# --- Gyro-fused yaw (use_gyro_yaw) ---
+
+def make_attitude(yaw_tau=2.0):
+    return AttitudeFilter(time_constant_sec=1.0, gravity=G, max_gap_sec=0.2,
+                          yaw_time_constant_sec=yaw_tau)
+
+
+def test_yaw_starts_at_first_measured_heading():
+    att = make_attitude()
+    att.update(0.0, gravity(0.0, 0.0), (0, 0, 0))
+    assert att.yaw is None
+    assert att.correct_yaw(0.0, 1.0) == pytest.approx(1.0)
+
+
+def test_yaw_integrates_gyro_rate_between_corrections():
+    att = make_attitude()
+    att.update(0.0, gravity(0.0, 0.0), (0, 0, 0))
+    att.correct_yaw(0.0, 0.0)
+    for i in range(1, 201):  # 1 s at 200 Hz, 0.5 rad/s counter-clockwise
+        att.update(i * 0.005, gravity(0.0, 0.0), (0, 0, 0.5))
+    assert att.yaw == pytest.approx(0.5, abs=1e-9)
+
+
+def test_yaw_rate_accounts_for_tilt():
+    """Rolled 90 deg is out of range for an AUV; 30 deg roll checks the formula."""
+    roll = math.radians(30)
+    att = make_attitude()
+    att.update(0.0, gravity(0.0, roll), (0, 0, 0))
+    att.correct_yaw(0.0, 0.0)
+    # A pure world-frame yaw rate w appears in body axes as (0, w sin r, w cos r).
+    w = 0.4
+    for i in range(1, 201):
+        att.update(i * 0.005, gravity(0.0, roll),
+                   (0, w * math.sin(roll), w * math.cos(roll)))
+    assert att.yaw == pytest.approx(0.4, abs=1e-6)
+    assert att.roll == pytest.approx(roll, abs=1e-6)
+
+
+def test_yaw_converges_to_heading_with_its_time_constant():
+    att = make_attitude(yaw_tau=2.0)
+    att.update(0.0, gravity(0.0, 0.0), (0, 0, 0))
+    att.correct_yaw(0.0, 0.0)
+    for i in range(1, 101):  # 2 s of 50 Hz headings, gyro silent
+        att.correct_yaw(i * 0.02, 0.3)
+    assert att.yaw == pytest.approx(0.3 * (1 - math.exp(-1)), rel=0.01)
+
+
+def test_yaw_correction_takes_the_short_way_across_pi():
+    att = make_attitude()
+    att.update(0.0, gravity(0.0, 0.0), (0, 0, 0))
+    att.correct_yaw(0.0, math.pi - 0.05)
+    for i in range(1, 501):
+        att.correct_yaw(i * 0.02, -math.pi + 0.05)
+    assert angle_error(att.yaw, -math.pi + 0.05) < 1e-3
+
+
+def test_gyro_bias_leaves_small_bounded_yaw_error():
+    """Steady error from a constant gyro bias is about bias * time constant."""
+    bias = math.radians(0.1)
+    att = make_attitude(yaw_tau=2.0)
+    att.update(0.0, gravity(0.0, 0.0), (0, 0, 0))
+    att.correct_yaw(0.0, 0.0)
+    for i in range(1, 6001):  # 30 s at 200 Hz, mag at 50 Hz
+        att.update(i * 0.005, gravity(0.0, 0.0), (0, 0, bias))
+        if i % 4 == 0:
+            att.correct_yaw(i * 0.005, 0.0)
+    assert att.yaw == pytest.approx(bias * 2.0, rel=0.05)
+
+
+def test_imu_gap_drops_fused_yaw():
+    att = make_attitude()
+    att.update(0.0, gravity(0.0, 0.0), (0, 0, 0))
+    att.correct_yaw(0.0, 1.0)
+    att.update(1.0, gravity(0.0, 0.0), (0, 0, 0))  # 1 s gap > max_gap_sec
+    assert att.yaw is None
+    assert att.correct_yaw(1.0, -0.5) == pytest.approx(-0.5)
+
+
+def test_out_of_order_heading_is_ignored():
+    att = make_attitude()
+    att.update(0.0, gravity(0.0, 0.0), (0, 0, 0))
+    att.correct_yaw(1.0, 0.0)
+    assert att.correct_yaw(0.5, 1.0) == 0.0
+    assert att.correct_yaw(1.0, 1.0) == 0.0
+
+
+def run_turn(node, rate, mag_noise_std=0.0, seconds=4.0, seed=0):
+    """Rotate in place at `rate` rad/s: IMU at 200 Hz, mag/depth at 50 Hz."""
+    import random
+    rng = random.Random(seed)
+    errors, raw_errors = [], []
+    for i in range(int(seconds * 200) + 1):
+        t = 100.0 + i * 0.005
+        node.imu_callback(imu_msg(t, gravity(0.0, 0.0), (0.0, 0.0, rate)))
+        if i % 4 == 0:
+            true_yaw = math.atan2(math.sin(rate * (t - 100.0)),
+                                  math.cos(rate * (t - 100.0)))
+            measured = true_yaw + rng.gauss(0.0, mag_noise_std)
+            mag, pressure = sensors(t, measured, 0.0, 0.0)
+            node.sensor_callback(mag, pressure)
+            errors.append(angle_error(published_yaw(node._last), true_yaw))
+            raw_errors.append(angle_error(measured, true_yaw))
+    return errors, raw_errors
+
+
+@pytest.fixture
+def fused_node(make_node):
+    def make(**params):
+        node, messages = make_node(use_imu='true', **params)
+        node.publisher = type('Capture', (), {'publish': staticmethod(
+            lambda m: (messages.append(m), setattr(node, '_last', m)))})
+        return node, messages
+    return make
+
+
+def test_gyro_yaw_is_on_by_default(fused_node):
+    node, _ = fused_node()
+    assert node.cfg['use_gyro_yaw'] is True
+
+
+def test_fused_yaw_follows_a_turn_and_rejects_mag_noise(fused_node):
+    node, _ = fused_node()
+    noise = math.radians(5.0)
+    errors, raw_errors = run_turn(node, rate=0.8, mag_noise_std=noise)
+    rms = lambda xs: math.sqrt(sum(x * x for x in xs) / len(xs))  # noqa: E731
+    settled = errors[50:]  # after the first second
+    assert rms(settled) < rms(raw_errors[50:]) / 3
+    assert max(settled) < math.radians(5.0)
+
+
+def test_disabling_gyro_yaw_publishes_raw_magnetic_heading(fused_node):
+    node, _ = fused_node(use_gyro_yaw='false')
+    errors, raw_errors = run_turn(node, rate=0.8,
+                                  mag_noise_std=math.radians(5.0), seconds=0.5)
+    assert errors == pytest.approx(raw_errors, abs=1e-9)
+
+
+def test_stale_imu_falls_back_to_mag_and_restarts_fused_yaw(fused_node):
+    node, _ = fused_node()
+    node.imu_callback(imu_msg(10.0, gravity(0.0, 0.0)))
+    node.sensor_callback(*sensors(10.0, 0.0, 0.0, 0.0))
+    assert node.tilt.yaw == pytest.approx(0.0, abs=1e-9)
+    node.sensor_callback(*sensors(11.0, 1.0, 0.0, 0.0))  # IMU 1 s old
+    assert published_yaw(node._last) == pytest.approx(1.0)
+    assert node.tilt.yaw is None

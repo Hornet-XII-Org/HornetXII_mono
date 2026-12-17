@@ -103,6 +103,7 @@ while True:
                         self.assertEqual(localizer['mag_topic'], '/sensors/magnetic_field')
                         self.assertEqual(localizer['pressure_topic'], '/sensors/depth')
                         self.assertEqual(localizer['surface_pressure_topic'], '/sensors/depth/surface_pressure')
+                        self.assertIs(localizer['use_imu'], True)
                         controller = json.loads((output / 'PIDController.json').read_text())
                         self.assertEqual(controller['max_thruster_force'], 16.25)
                     finally:
