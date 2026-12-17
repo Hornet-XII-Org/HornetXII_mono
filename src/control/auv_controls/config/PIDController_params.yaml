@@ -25,7 +25,8 @@ PIDController:
     z_i: 4.5
     z_d: 1.5
 
-    yaw_p: 0.8
+    # 0.8 gave ~0.13 N per thruster at 10 deg error; 3.0 is a first pool value.
+    yaw_p: 3.0
     yaw_i: 0.0
     # Lower D for raw magnetometer yaw; use use_velocity_derivative with gyro Z
     # if measured angular velocity is available.
@@ -41,4 +42,4 @@ PIDController:
     thruster_5_coefficient: 1.0
     thruster_6_coefficient: 1.0
     thruster_7_coefficient: 1.0
-    thruster_8_coefficient: 1.0    
+    thruster_8_coefficient: 1.0

@@ -19,12 +19,18 @@ delayBetweenStages = 1 #s
 depth = -0.5
 swimSpeedLinear = 30.0
 swimSpeedAngular = 20.0
-# Stop the turn this far short of 180 deg to allow for overshoot
+# End the open-loop turn this far short of 180 deg; the yaw PID finishes it
 turnAngle = math.pi - math.radians(10)
+# Give up on the open-loop turn after this long and surface instead
+turnTimeout = 8 #s  (expected turn ~2-3 s at full yaw thrust)
+# Extra pause after the turn so the yaw PID can settle on 180 before swimming back
+turnSettleExtra = 1 #s
 
 
 # Determined on script start
 forwardHeading = None
+# Heading for the swim back: forwardHeading + 180 deg; set when the turn stops
+backHeading = None
 # Heading held while surfacing; set when stage 4 starts
 surfaceHeading = None
 # Rotation accumulated during the 180, robust to drift and heading wrap-around
@@ -49,7 +55,7 @@ def makeReference(z, yaw):
 
 
 def main():
-    global stage, timer, forwardHeading, surfaceHeading, turnedAngle, lastTurnYaw
+    global stage, timer, forwardHeading, backHeading, surfaceHeading, turnedAngle, lastTurnYaw
     # Handle Ctrl+C ourselves so the context is still valid for the stop command.
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node("POR_script")
@@ -124,14 +130,30 @@ def main():
                 lastTurnYaw = yawHeading
                 if (abs(turnedAngle) >= turnAngle):
                     print("swimming back")       
+                    # Zero angular.z ends the open-loop turn; the yaw PID then
+                    # closes the last few degrees to exactly 180 from the start
+                    # heading, in the direction we turned.
                     twistPublisher.publish(Twist())
-                    time.sleep(delayBetweenStages)
+                    backHeading = wrapAngle(forwardHeading + math.copysign(math.pi, turnedAngle))
+                    zPublisher.publish(makeReference(depth, backHeading))
+                    time.sleep(delayBetweenStages + turnSettleExtra)
                     stage += 1
                     timer = time.perf_counter() 
+                elif (time.perf_counter() - timer > turnTimeout):
+                    print(f"turn timed out after {turnTimeout:.0f}s at "
+                          f"{math.degrees(turnedAngle):.0f} deg; surfacing")
+                    twistPublisher.publish(Twist())
+                    time.sleep(delayBetweenStages)
+                    stage = 4
+                    surfaceHeading = None
 
 
             # swim back
             elif (stage == 3):
+                # Re-send every loop: if this /reference reached the controller
+                # before the zero /cmd_vel, the turn override would have
+                # replaced its heading.
+                zPublisher.publish(makeReference(depth, backHeading))
                 twist = Twist()
                 twist.linear.x = swimSpeedLinear
 
