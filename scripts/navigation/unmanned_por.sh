@@ -42,7 +42,8 @@ else
 fi
 
 TOPICS=(/localization/odometry /reference /cmd_vel /comms/can/status /rosout
-        /sensors/depth /sensors/depth/surface_pressure /sensors/magnetic_field /sensors/imu)
+        /sensors/depth /sensors/depth/surface_pressure /sensors/magnetic_field /sensors/imu
+        /sensors/imu_i2c)
 for i in 1 2 3 4 5 6 7 8; do TOPICS+=("/hornet/thruster$i/cmd_thrust"); done
 tmux new-window -t "$SESSION" -n bag \
     "$ENV_CMD && ros2 bag record -s mcap -o '$RUN_DIR/bag' ${TOPICS[*]} 2>&1 | tee '$RUN_DIR/bag.log'; exec bash"

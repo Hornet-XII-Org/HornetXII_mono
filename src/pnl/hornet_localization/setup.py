@@ -37,6 +37,8 @@ setup(
             'hornet_localization.yaw_aligner_node:main',
             'bad_localization = '
             'hornet_localization.bad_localization:main',
+            'lsm6dsv16x_imu = '
+            'hornet_localization.lsm6dsv16x_imu:main',
         ],
     },
 )

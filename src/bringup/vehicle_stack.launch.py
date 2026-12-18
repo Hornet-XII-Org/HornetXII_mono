@@ -30,9 +30,33 @@ def controller_limit(params_file):
     return float(min(original, *limits))
 
 
+# IMU sources: topic bad_localization reads, and how that IMU's axes map to
+# base_link (forward, left, up).
+IMU_SOURCES = {
+    # LSM6DSV16X wired to the Jetson's I2C bus 7 (lsm6dsv16x_imu node). Flat,
+    # chip up, turned 180 deg: its X points back, Y right (checked 2026-12-18:
+    # nose-up gave +gyro y, CCW turn gave +gyro z).
+    'i2c': ('/sensors/imu_i2c', '-x,-y,z'),
+    # ICM-42688 on the sensors board, via CAN and hornet-bridge.service.
+    # IMU board is upside down: chip faces down, its Y points forward, X left.
+    'can': ('/sensors/imu', 'y,x,-z'),
+}
+
+
 def build_stack(context):
     params_file = str(Path(LaunchConfiguration('params_file').perform(context)).expanduser().resolve())
     limit = controller_limit(params_file)
+    source = LaunchConfiguration('imu_source', default='i2c').perform(context)
+    if source not in IMU_SOURCES:
+        raise ValueError(f"imu_source must be one of {sorted(IMU_SOURCES)}, not '{source}'")
+    imu_topic, imu_axes = IMU_SOURCES[source]
+    imu_axes = LaunchConfiguration('imu_axes', default='').perform(context) or imu_axes
+
+    imu_nodes = []
+    if source == 'i2c':
+        imu_nodes.append(Node(
+            package='hornet_localization', executable='lsm6dsv16x_imu', output='screen',
+            parameters=[{'i2c_bus': 7, 'address': 0x6B, 'topic': imu_topic, 'odr_hz': 240}]))
 
     localizer = Node(
         package='hornet_localization', executable='bad_localization', output='screen',
@@ -42,8 +66,8 @@ def build_stack(context):
             'surface_pressure_topic': '/sensors/depth/surface_pressure',
             'use_imu': ParameterValue(LaunchConfiguration('use_imu'), value_type=bool),
             'use_mag_yaw': ParameterValue(LaunchConfiguration('use_mag_yaw'), value_type=bool),
-            # IMU board is upside down: chip faces down, its Y points forward, X left.
-            'imu_axes': 'y,x,-z',
+            'imu_topic': imu_topic,
+            'imu_axes': imu_axes,
             'use_sim_time': False}])
     controller = Node(
         package='auv_controls', executable='PIDController', output='screen',
@@ -58,9 +82,10 @@ def build_stack(context):
         for node, name in zip(nodes, ('localizer', 'controller'))]
 
     return [*handlers, LogInfo(msg=(
-        f'Control stack: localizer + PIDController (clamp={limit:g} N); '
+        f'Control stack: localizer + PIDController (clamp={limit:g} N), '
+        f'IMU from {source} ({imu_topic}, axes {imu_axes}); '
         'expects hornet-bridge.service running. Ctrl+C stops both.')),
-        *nodes]
+        *imu_nodes, *nodes]
 
 
 def generate_launch_description():
@@ -68,7 +93,13 @@ def generate_launch_description():
         DeclareLaunchArgument('params_file', default_value=str(ROOT / 'src/comms/hornet_can/config/vehicle.yaml')),
         DeclareLaunchArgument('use_imu', default_value='true',
                               description='Fuse /sensors/imu into localizer yaw (false = magnetometer only)'),
+        DeclareLaunchArgument('imu_source', default_value='i2c', choices=['i2c', 'can'],
+                              description='i2c: LSM6DSV16X on the Jetson I2C bus 7; '
+                                          'can: sensors-board IMU via hornet-bridge'),
+        DeclareLaunchArgument('imu_axes', default_value='',
+                              description="Override the IMU-to-base_link axis map, e.g. 'x,-y,-z'"),
         DeclareLaunchArgument('use_mag_yaw', default_value='false',
-                              description='Let the magnetometer correct IMU yaw (false = gyro only; it is disturbed by the thrusters)'),
+                              description='Let the magnetometer correct IMU yaw '
+                                          '(false = gyro only; it is disturbed by the thrusters)'),
         OpaqueFunction(function=build_stack),
     ])

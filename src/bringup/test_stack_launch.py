@@ -35,6 +35,10 @@ class StackLaunchTests(unittest.TestCase):
         })
         nodes = [a for a in stack.build_stack(context) if isinstance(a, Node)]
         self.assertEqual([n.node_executable for n in nodes],
+                         ['lsm6dsv16x_imu', 'bad_localization', 'PIDController'])
+        context.launch_configurations['imu_source'] = 'can'
+        can_nodes = [a for a in stack.build_stack(context) if isinstance(a, Node)]
+        self.assertEqual([n.node_executable for n in can_nodes],
                          ['bad_localization', 'PIDController'])
         self.assertEqual(stack.controller_limit(context.launch_configurations['params_file']), 16.25)
 
@@ -55,7 +59,7 @@ def stop(*args):
 signal.signal(signal.SIGINT, stop)
 signal.signal(signal.SIGTERM, stop)
 while True:
-    if os.environ.get('STACK_TEST_FAIL') == name and len(list(root.glob('*.json'))) == 2:
+    if os.environ.get('STACK_TEST_FAIL') == name and len(list(root.glob('*.json'))) == 3:
         sys.exit(9)
     time.sleep(.02)
 '''
@@ -64,14 +68,15 @@ while True:
                 base = Path(directory)
                 output = base / 'output'
                 output.mkdir()
-                packages = (('hornet_localization', 'bad_localization'),
+                packages = (('hornet_localization', 'lsm6dsv16x_imu'),
+                            ('hornet_localization', 'bad_localization'),
                             ('auv_controls', 'PIDController'))
                 for package, executable in packages:
                     resource = base / 'share/ament_index/resource_index/packages' / package
                     resource.parent.mkdir(parents=True, exist_ok=True)
                     resource.touch()
                     path = base / 'lib' / package / executable
-                    path.parent.mkdir(parents=True)
+                    path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(stub)
                     path.chmod(0o755)
                 env = dict(os.environ, STACK_TEST_OUTPUT=str(output), STACK_TEST_FAIL=fail,
@@ -88,11 +93,11 @@ while True:
                         stdout=stream, stderr=subprocess.STDOUT, env=env, start_new_session=True)
                     try:
                         deadline = time.monotonic() + 15
-                        while len(list(output.glob('*.json'))) != 2 and time.monotonic() < deadline:
+                        while len(list(output.glob('*.json'))) != 3 and time.monotonic() < deadline:
                             if process.poll() is not None:
                                 break
                             time.sleep(.05)
-                        self.assertEqual(len(list(output.glob('*.json'))), 2, log.read_text())
+                        self.assertEqual(len(list(output.glob('*.json'))), 3, log.read_text())
                         if not fail:
                             process.send_signal(signal.SIGINT)
                         process.wait(timeout=15)
@@ -105,7 +110,11 @@ while True:
                         self.assertEqual(localizer['surface_pressure_topic'], '/sensors/depth/surface_pressure')
                         self.assertIs(localizer['use_imu'], True)
                         self.assertIs(localizer['use_mag_yaw'], False)
-                        self.assertEqual(localizer['imu_axes'], 'y,x,-z')
+                        self.assertEqual(localizer['imu_topic'], '/sensors/imu_i2c')
+                        self.assertEqual(localizer['imu_axes'], '-x,-y,z')
+                        imu = json.loads((output / 'lsm6dsv16x_imu.json').read_text())
+                        self.assertEqual((imu['i2c_bus'], imu['address'], imu['topic']),
+                                         (7, 0x6B, '/sensors/imu_i2c'))
                         controller = json.loads((output / 'PIDController.json').read_text())
                         self.assertEqual(controller['max_thruster_force'], 16.25)
                     finally:
