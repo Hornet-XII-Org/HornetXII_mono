@@ -21,6 +21,12 @@ tilt-compensated. Yaw then depends on use_gyro_yaw and use_mag_yaw:
       stillness and subtracted.
   mag only (use_gyro_yaw: false): tilt-compensated magnetic heading.
 
+Without a magnetometer (use_mag: false; needs use_imu and use_gyro_yaw) the
+node publishes on every depth sample. Yaw is the integrated gyro starting at
+world_yaw_offset_rad (default 0), so it is relative to the heading at
+startup; use_mag_yaw is ignored. A stale IMU holds yaw; an untrusted one
+(tilt beyond imu_max_tilt_rad) holds it too, with an error logged.
+
 If the IMU goes stale, yaw is kept and slowly follows the (level) magnetic
 heading until the IMU returns, so there is no jump either way. An IMU reading
 more than imu_max_tilt_rad of tilt is treated as mounted wrong: it is not
@@ -142,6 +148,8 @@ class AttitudeFilter:
     Gyro bias: with gyro_bias_sec > 0, the first gyro_bias_sec of
     continuous stillness is averaged into self.gyro_bias, which is then
     subtracted from every sample.
+
+    hold_yaw: while True, samples still update roll/pitch but not yaw.
     """
 
     def __init__(self, time_constant_sec, gravity, max_gap_sec,
@@ -155,6 +163,7 @@ class AttitudeFilter:
         self.bias_ready = gyro_bias_sec <= 0.0
         self.bias_rejected = None  # the too-large bias, if one was rejected
         self.gaps = 0
+        self.hold_yaw = False
         self._restart_bias_window()
         self.reset()
         self.reset_yaw()
@@ -253,7 +262,7 @@ class AttitudeFilter:
             self.reset()
             self.reset_yaw()
             return False
-        if yaw is not None:
+        if yaw is not None and not self.hold_yaw:
             self.yaw = wrap_angle(yaw)
         self.roll = wrap_angle(roll)
         self.pitch = max(-math.pi / 2, min(math.pi / 2, pitch))
@@ -292,6 +301,7 @@ class DepthYawOdometry(Node):
             'use_gyro_yaw': True,
             'imu_yaw_time_constant_sec': 2.0,
             'use_mag_yaw': True,
+            'use_mag': True,
             'imu_gyro_bias_sec': 2.0,
             'imu_max_tilt_rad': math.radians(45.0),
             'imu_axes': 'x,y,z',
@@ -307,16 +317,42 @@ class DepthYawOdometry(Node):
         if cfg['use_imu'] and not (cfg['use_gyro_yaw'] or cfg['use_mag_yaw']):
             raise ValueError(
                 'use_gyro_yaw and use_mag_yaw are both false: no yaw source')
+        if not cfg['use_mag'] and not (cfg['use_imu'] and cfg['use_gyro_yaw']):
+            raise ValueError(
+                'use_mag: false needs use_imu and use_gyro_yaw: the gyro is '
+                'then the only yaw source')
         if not cfg['use_imu'] and not cfg['use_mag_yaw']:
             self.get_logger().warning(
                 'use_mag_yaw: false needs the IMU; without it (use_imu: false) '
                 'yaw is the magnetic heading anyway.')
         self.publisher = self.create_publisher(Odometry, cfg['odom_topic'], 10)
-        self.mag_sub = message_filters.Subscriber(
-            self, MagneticField, cfg['mag_topic'],
-            qos_profile=qos_profile_sensor_data)
         self.pressure_sub = message_filters.Subscriber(
             self, FluidPressure, cfg['pressure_topic'],
+            qos_profile=qos_profile_sensor_data)
+        if not cfg['use_mag']:
+            # No magnetometer: publish on each depth sample (or exact
+            # depth/surface pair); yaw comes from the gyro alone.
+            if cfg['surface_pressure_topic']:
+                self.surface_pressure_sub = message_filters.Subscriber(
+                    self, FluidPressure, cfg['surface_pressure_topic'],
+                    qos_profile=qos_profile_sensor_data)
+                self.pressure_synchronizer = message_filters.TimeSynchronizer(
+                    [self.pressure_sub, self.surface_pressure_sub],
+                    queue_size=cfg['sync_queue_size'])
+                self.pressure_synchronizer.registerCallback(
+                    lambda pressure, surface: self.sensor_callback(
+                        None, pressure, surface))
+            else:
+                self.pressure_sub.registerCallback(
+                    lambda pressure: self.sensor_callback(None, pressure))
+        else:
+            self._subscribe_with_mag()
+        self._setup_imu()
+
+    def _subscribe_with_mag(self):
+        cfg = self.cfg
+        self.mag_sub = message_filters.Subscriber(
+            self, MagneticField, cfg['mag_topic'],
             qos_profile=qos_profile_sensor_data)
         subscribers = [self.mag_sub, self.pressure_sub]
         callback = self.sensor_callback
@@ -339,6 +375,9 @@ class DepthYawOdometry(Node):
             subscribers,
             queue_size=cfg['sync_queue_size'], slop=cfg['sync_slop_sec'])
         self.synchronizer.registerCallback(callback)
+
+    def _setup_imu(self):
+        cfg = self.cfg
         # The IMU stays out of the synchronizer: it runs much faster than the
         # other sensors, and losing it must not stop the output.
         self.tilt = None
@@ -352,7 +391,12 @@ class DepthYawOdometry(Node):
             self.imu_sub = self.create_subscription(
                 Imu, cfg['imu_topic'], self.imu_callback,
                 qos_profile_sensor_data)
-        if not cfg['use_imu']:
+        if not cfg['use_mag']:
+            mode = ('gyro-only yaw without a magnetometer (use_mag: false), '
+                    f"starting at {cfg['world_yaw_offset_rad']:g} rad; keep the "
+                    f"AUV still for {cfg['imu_gyro_bias_sec']:g} s to measure "
+                    'gyro bias')
+        elif not cfg['use_imu']:
             mode = 'magnetic yaw, assuming a level AUV (use_imu: false)'
         elif not cfg['use_gyro_yaw']:
             mode = 'tilt-compensated magnetic yaw'
@@ -405,7 +449,9 @@ class DepthYawOdometry(Node):
         if tilt.stamp is None or abs(
                 stamp_to_sec(stamp) - tilt.stamp) > self.cfg['imu_timeout_sec']:
             self.get_logger().warning(
-                'No fresh IMU data; yaw follows the magnetometer until it returns.',
+                'No fresh IMU data; yaw ' + (
+                    'follows the magnetometer' if self.cfg['use_mag']
+                    else 'is held') + ' until it returns.',
                 throttle_duration_sec=5.0)
             return 'stale', None, None
         limit = self.cfg['imu_max_tilt_rad']
@@ -413,8 +459,9 @@ class DepthYawOdometry(Node):
             self.get_logger().error(
                 f'IMU reads roll {math.degrees(tilt.roll):.0f} deg, pitch '
                 f'{math.degrees(tilt.pitch):.0f} deg: board mounted differently '
-                'from base_link? Check imu_axes. Not using the IMU; yaw is the '
-                'raw magnetic heading.', throttle_duration_sec=5.0)
+                'from base_link? Check imu_axes. Not using the IMU; yaw is ' + (
+                    'the raw magnetic heading.' if self.cfg['use_mag']
+                    else 'held.'), throttle_duration_sec=5.0)
             return 'untrusted', None, None
         return 'ok', tilt.roll, tilt.pitch
 
@@ -427,8 +474,8 @@ class DepthYawOdometry(Node):
         self.sensor_callback(mag, pair.measurement, pair.reference)
 
     def sensor_callback(self, mag, pressure, surface_pressure=None):
+        """Publish z and yaw; mag is None without a magnetometer."""
         cfg = self.cfg
-        field = mag.magnetic_field
         if cfg['surface_pressure_topic'] and (
                 surface_pressure is None or
                 pressure.header.stamp != surface_pressure.header.stamp):
@@ -439,14 +486,35 @@ class DepthYawOdometry(Node):
         if not all(math.isfinite(value) and value > 0.0 for value in (
                 pressure.fluid_pressure, surface_pressure_pa)):
             return
-        if not all(math.isfinite(value) for value in (field.x, field.y, field.z)):
-            return
         z = pressure_to_z(
             pressure.fluid_pressure, surface_pressure_pa,
             cfg['water_density'], cfg['gravity'], cfg['surface_z_m'])
+        if mag is None:
+            yaw = self.gyro_only_yaw(pressure.header.stamp)
+        else:
+            yaw = self.magnetic_and_gyro_yaw(mag, pressure.header.stamp)
+            if yaw is None:
+                return
+        self.publish(pressure.header.stamp, z, yaw)
+
+    def gyro_only_yaw(self, stamp):
+        """Yaw without a magnetometer: integrated gyro from the start heading."""
+        state, _, _ = self.imu_state(stamp)
+        # Nothing to fall back on: hold yaw rather than integrate a gyro whose
+        # axes look wrong.
+        self.tilt.hold_yaw = state == 'untrusted'
+        return self.tilt.correct_yaw(
+            stamp_to_sec(stamp), self.cfg['world_yaw_offset_rad'], blend=False)
+
+    def magnetic_and_gyro_yaw(self, mag, stamp):
+        """Yaw from the magnetometer, fused with the gyro when configured."""
+        cfg = self.cfg
+        field = mag.magnetic_field
+        if not all(math.isfinite(value) for value in (field.x, field.y, field.z)):
+            return None
         fx, fy, fz = remap(self.mag_axes, (field.x, field.y, field.z))
         bx, by = fx, fy
-        state, roll, pitch = self.imu_state(pressure.header.stamp)
+        state, roll, pitch = self.imu_state(stamp)
         if state == 'ok':
             bx, by = tilt_compensate(fx, fy, fz, roll, pitch)
         yaw = magnetic_yaw(
@@ -460,12 +528,15 @@ class DepthYawOdometry(Node):
                 # always while the IMU is stale, so yaw neither jumps nor
                 # freezes; the gyro takes over again when the IMU returns.
                 yaw = self.tilt.correct_yaw(
-                    stamp_to_sec(pressure.header.stamp), yaw,
+                    stamp_to_sec(stamp), yaw,
                     blend=cfg['use_mag_yaw'] or state != 'ok')
+        return yaw
 
+    def publish(self, stamp, z, yaw):
+        cfg = self.cfg
         odom = Odometry()
         # Depth is measured at this stamp; magnetic data is within sync_slop_sec.
-        odom.header.stamp = pressure.header.stamp
+        odom.header.stamp = stamp
         odom.header.frame_id = cfg['odom_frame']
         odom.child_frame_id = cfg['base_frame']
         odom.pose.pose.position.z = z

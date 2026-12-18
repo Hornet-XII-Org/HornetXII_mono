@@ -66,6 +66,7 @@ def build_stack(context):
             'surface_pressure_topic': '/sensors/depth/surface_pressure',
             'use_imu': ParameterValue(LaunchConfiguration('use_imu'), value_type=bool),
             'use_mag_yaw': ParameterValue(LaunchConfiguration('use_mag_yaw'), value_type=bool),
+            'use_mag': ParameterValue(LaunchConfiguration('use_mag', default='false'), value_type=bool),
             'imu_topic': imu_topic,
             'imu_axes': imu_axes,
             'use_sim_time': False}])
@@ -98,6 +99,9 @@ def generate_launch_description():
                                           'can: sensors-board IMU via hornet-bridge'),
         DeclareLaunchArgument('imu_axes', default_value='',
                               description="Override the IMU-to-base_link axis map, e.g. 'x,-y,-z'"),
+        DeclareLaunchArgument('use_mag', default_value='false',
+                              description='Use the magnetometer at all (false: it is broken; yaw is gyro-only, '
+                                          'relative to the heading at startup)'),
         DeclareLaunchArgument('use_mag_yaw', default_value='false',
                               description='Let the magnetometer correct IMU yaw '
                                           '(false = gyro only; it is disturbed by the thrusters)'),

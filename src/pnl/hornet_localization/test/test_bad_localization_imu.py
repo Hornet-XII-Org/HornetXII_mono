@@ -569,3 +569,115 @@ def test_gyro_bias_is_logged_once_measured(fused_node):
                                   (0.0, 0.0, 0.003)))
     assert node.tilt.bias_ready and node._bias_logged
     assert node.tilt.gyro_bias[2] == pytest.approx(0.003)
+
+
+# --- No magnetometer (use_mag: false): gyro-only yaw on depth + IMU ---
+
+def depth_msg(seconds, pressure_pa=120000.0):
+    msg = FluidPressure()
+    stamp(msg, seconds)
+    msg.fluid_pressure = pressure_pa
+    return msg
+
+
+@pytest.fixture
+def magless_node(fused_node):
+    def make(**params):
+        return fused_node(use_mag='false', use_mag_yaw='false', **params)
+    return make
+
+
+def test_filter_hold_yaw_freezes_yaw_but_not_tilt():
+    att = make_attitude()
+    att.update(0.0, gravity(0.0, 0.0), (0, 0, 0))
+    att.correct_yaw(0.0, 0.0)
+    att.hold_yaw = True
+    for i in range(1, 101):
+        att.update(i * 0.005, gravity(0.2, 0.0), (0.0, 0.0, 1.0))
+    assert att.yaw == 0.0
+    assert att.pitch > 0.05  # roll/pitch still track gravity
+    att.hold_yaw = False
+    att.update(0.505, gravity(0.2, 0.0), (0.0, 0.0, 1.0))
+    assert att.yaw > 0.0
+
+
+@pytest.mark.parametrize('params', [
+    {'use_imu': 'false'},
+    {'use_imu': 'true', 'use_gyro_yaw': 'false'},
+])
+def test_no_magnetometer_needs_the_gyro(make_node, params):
+    with pytest.raises(ValueError, match='use_mag: false'):
+        make_node(use_mag='false', **params)
+
+
+def test_no_magnetometer_does_not_subscribe_to_it(magless_node):
+    node, _ = magless_node()
+    assert not hasattr(node, 'mag_sub')
+    assert not any(t == '/sensors/magnetic_field' or 'magnet' in t
+                   for t, _ in node.get_subscriber_names_and_types_by_node(
+                       node.get_name(), node.get_namespace()))
+
+
+def test_no_magnetometer_publishes_on_each_depth_sample(magless_node):
+    node, messages = magless_node()
+    for i in range(5):
+        node.pressure_sub.signalMessage(depth_msg(10.0 + 0.02 * i))
+    assert len(messages) == 5
+    assert published_yaw(messages[0]) == 0.0
+    assert messages[0].pose.pose.position.z < 0.0  # 120 kPa: under water
+
+
+def test_no_magnetometer_pairs_depth_with_surface_pressure(magless_node):
+    node, messages = magless_node(
+        surface_pressure_topic='/sensors/depth/surface_pressure')
+    node.pressure_sub.signalMessage(depth_msg(10.0))
+    assert messages == []  # waits for the matching surface half
+    node.surface_pressure_sub.signalMessage(depth_msg(10.0, 101325.0))
+    assert len(messages) == 1
+    expected_z = -(120000.0 - 101325.0) / (997.0 * G)
+    assert messages[0].pose.pose.position.z == pytest.approx(expected_z)
+
+
+def run_magless(node, steps, rate, start=10.0, imu=True):
+    """IMU at 200 Hz (if imu), depth at 50 Hz; return published yaws."""
+    yaws = []
+    for i in range(steps):
+        t = start + i * 0.005
+        if imu:
+            node.imu_callback(imu_msg(t, gravity(0.0, 0.0), (0.0, 0.0, rate)))
+        if i % 4 == 0:
+            node.sensor_callback(None, depth_msg(t))
+            yaws.append(published_yaw(node._last))
+    return yaws
+
+
+def test_no_magnetometer_yaw_starts_at_offset_and_follows_the_gyro(magless_node):
+    node, _ = magless_node(world_yaw_offset_rad=0.3)
+    run_magless(node, 501, 0.0)                    # 2.5 s still: bias measured
+    assert node.tilt.bias_ready
+    yaws = run_magless(node, 400, 0.5, start=12.505)  # 2 s turning left
+    assert yaws[0] == pytest.approx(0.3, abs=0.01)
+    assert yaws[-1] == pytest.approx(0.3 + 0.5 * 2.0, abs=0.02)
+
+
+def test_no_magnetometer_holds_yaw_while_the_imu_is_stale(magless_node):
+    node, _ = magless_node()
+    run_magless(node, 401, 0.0)
+    before = run_magless(node, 200, 0.4, start=12.005)[-1]
+    held = run_magless(node, 400, 0.4, start=13.005, imu=False)  # IMU gone
+    assert node.imu_state(node._last.header.stamp)[0] == 'stale'
+    assert all(y == pytest.approx(before, abs=0.01) for y in held)
+    after = run_magless(node, 200, 0.4, start=15.005)  # IMU back, no jump
+    assert abs(after[0] - before) < 0.02
+    assert after[-1] > before + 0.3
+
+
+def test_no_magnetometer_holds_yaw_when_the_imu_is_untrusted(magless_node):
+    node, _ = magless_node()
+    for i in range(400):  # board mounted upside down, AUV turning
+        t = 10.0 + i * 0.005
+        node.imu_callback(imu_msg(t, gravity(0.0, math.pi), (0.0, 0.0, 1.0)))
+        if i % 4 == 0:
+            node.sensor_callback(None, depth_msg(t))
+            assert published_yaw(node._last) == 0.0  # its gyro never drives yaw
+    assert node.imu_state(node._last.header.stamp)[0] == 'untrusted'

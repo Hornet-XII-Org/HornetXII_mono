@@ -110,6 +110,7 @@ while True:
                         self.assertEqual(localizer['surface_pressure_topic'], '/sensors/depth/surface_pressure')
                         self.assertIs(localizer['use_imu'], True)
                         self.assertIs(localizer['use_mag_yaw'], False)
+                        self.assertIs(localizer['use_mag'], False)
                         self.assertEqual(localizer['imu_topic'], '/sensors/imu_i2c')
                         self.assertEqual(localizer['imu_axes'], '-x,-y,z')
                         imu = json.loads((output / 'lsm6dsv16x_imu.json').read_text())

@@ -11,6 +11,9 @@ def generate_launch_description():
         DeclareLaunchArgument('channel', default_value='can0'),
         DeclareLaunchArgument('use_imu', default_value='true',
                               description='Fuse /sensors/imu into yaw (false = magnetometer only)'),
+        DeclareLaunchArgument('use_mag', default_value='false',
+                              description='Use the magnetometer at all (false: it is broken; yaw is gyro-only, '
+                                          'relative to the heading at startup)'),
         DeclareLaunchArgument('use_mag_yaw', default_value='false',
                               description='Let the magnetometer correct IMU yaw (false = gyro only; it is disturbed by the thrusters)'),
         Node(
@@ -33,6 +36,7 @@ def generate_launch_description():
                 'surface_pressure_topic': '/sensors/depth/surface_pressure',
                 'use_imu': ParameterValue(LaunchConfiguration('use_imu'), value_type=bool),
                 'use_mag_yaw': ParameterValue(LaunchConfiguration('use_mag_yaw'), value_type=bool),
+                'use_mag': ParameterValue(LaunchConfiguration('use_mag'), value_type=bool),
                 # IMU board is upside down: chip faces down, its Y points forward, X left.
                 'imu_axes': 'y,x,-z',
                 'use_sim_time': False,
